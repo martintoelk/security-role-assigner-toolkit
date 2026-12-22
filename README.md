@@ -30,11 +30,13 @@ teams or users to a JSON file first.
 The mode is read from the environment and shown above the roles.
 
 - **Modernized:** the exact role you check is assigned, with its business unit.
-- **Classic:** each role is shown once. If Dataverse refuses it, the copy in the target's own business unit is
-  assigned instead, and the result says so. Removing finds the right copy by itself.
-- **Unknown:** the setting could not be read. Every copy is shown, and the classic fallback still applies.
+- **Classic:** each role is shown once, and the copy in the target's own business unit is assigned. Removing
+  takes away every copy of the role. The confirmation names the business unit of each copy.
+- **Unknown:** the setting could not be read. Every copy is shown, and exactly the one you check is assigned. If
+  Dataverse refuses it, the result names the copy from the target's own business unit, so you can check that one.
 
-**Remove from all BUs** also removes the copies of the checked role that belong to other business units.
+**Remove from all BUs** also removes the copies of the checked role that belong to other business units. It is
+always on with classic business units.
 
 ## How it differs from similar tools
 

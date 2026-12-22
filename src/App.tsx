@@ -5,7 +5,7 @@ import { message } from "./data/query";
 import { planChanges, type Plan } from "./domain/plan";
 import { onePerRole, type BusinessUnitMode, type ChangeAction, type HeldRoles, type RoleData, type SecurityRole, type Target, type TargetType } from "./domain/types";
 import { openInInspector } from "./ui/inspector";
-import { confirmation, summarize, type Confirmation, type Summary } from "./ui/messages";
+import { confirmation, nothingToChange, summarize, type Confirmation, type Summary } from "./ui/messages";
 import { SelectionList, type Column } from "./ui/SelectionList";
 import { activeConnection, isSame, useConnectionChanged, useTheme, type Connection } from "./ui/useHost";
 
@@ -74,6 +74,7 @@ export default function App() {
     const [allBusinessUnits, setAllBusinessUnits] = useState(false);
     const [busy, setBusy] = useState("");
     const [progress, setProgress] = useState<Progress>();
+    const [canCancel, setCanCancel] = useState(false);
     const [error, setError] = useState("");
     const [pending, setPending] = useState<Pending>();
     const [summary, setSummary] = useState<Summary>();
@@ -111,6 +112,7 @@ export default function App() {
             running.current = false;
             setBusy("");
             setProgress(undefined);
+            setCanCancel(false);
         }
     };
 
@@ -136,18 +138,24 @@ export default function App() {
         setBackup("");
         if (checkedTargets.length === 0 || checkedRoles.length === 0) return setError(`Check at least one ${type} and one role.`);
         void run("Reading current roles...", "Could not prepare the change", async () => {
+            const controller = new AbortController();
+            cancel.current = controller;
+            setCanCancel(true);
             await sameConnection();
-            const held = await loadHeldRoles(type, checkedTargets.map((target) => target.id), (done) => setBusy(`Reading current roles... ${done.toLocaleString()} of ${checkedTargets.length.toLocaleString()} ${type}s`));
+            const onProgress = (done: number) => setBusy(`Reading current roles... ${done.toLocaleString()} of ${checkedTargets.length.toLocaleString()} ${type}s`);
+            const held = await loadHeldRoles(type, checkedTargets.map((target) => target.id), onProgress, controller.signal);
+            if (controller.signal.aborted) return closeDialog();
+            await sameConnection();
             const { businessUnitMode, connection, roles: allRoles } = data;
             const plan = planChanges({ action, allBusinessUnits, targets: checkedTargets, checkedRoles, allRoles, held, businessUnitMode });
-            if (plan.operations.length === 0) return setError(`Nothing to change: ${action === "add" ? "the checked role(s) are already assigned" : `none of the checked role(s) is assigned to the checked ${type}(s)`}.`);
+            if (plan.operations.length === 0) return setError(nothingToChange(plan, action, type));
             const shownIds = new Set([...shownRoles, ...shownTargets].map((row) => row.id));
             const hiddenCount = [...checkedRoles, ...checkedTargets].filter((row) => !shownIds.has(row.id)).length;
             setPending({ action, plan, held, confirmation: confirmation({ action, connection, businessUnitMode, allBusinessUnits, targets: checkedTargets, checkedRoles, hiddenCount, plan }) });
         });
     };
 
-    const apply = ({ action, plan: { operations }, held }: Pending) => {
+    const apply = ({ action, plan: { operations } }: Pending) => {
         setPending(undefined);
         void run("Changing roles...", "Operation failed", async () => {
             const controller = new AbortController();
@@ -155,12 +163,11 @@ export default function App() {
             const start = { completed: 0, total: operations.length, startedAt: Date.now() };
             setProgress(start);
             const log = await applyOperations(operations, {
-                held,
                 checkBeforeWrite: sameConnection,
                 onProgress: (completed) => setProgress((current) => ({ ...start, completed, stopping: current?.stopping })),
                 signal: controller.signal,
             });
-            setSummary(summarize(log, action, operations.length, data?.businessUnitMode ?? "unknown"));
+            setSummary(summarize(log, action, operations.length));
         });
     };
 
@@ -181,7 +188,7 @@ export default function App() {
                 name: target.name,
                 roles: [...(held.get(target.id) ?? [])].map((id) => ({ id, name: roleById.get(id)?.name, businessUnit: roleById.get(id)?.businessUnitName })),
             }));
-            const path = await window.toolboxAPI.fileSystem.saveFile(`${data?.connection.name ?? "environment"} ${type} roles.json`.replace(/[\\/:*?"<>|]/g, "_"), JSON.stringify(rows, null, 2));
+            const path = await window.toolboxAPI.fileSystem.saveFile(`${data?.connection.name ?? "environment"} ${type} roles.json`.replace(/[\\/:*?"<>|]/g, "_"), JSON.stringify({ environment: data?.connection.name, url: data?.connection.url, savedAt: new Date().toISOString(), rows }, null, 2));
             setBackup(path ? `Saved to ${path}` : "");
         });
 
@@ -293,7 +300,10 @@ export default function App() {
                             </Button>
                         </div>
                     ) : (
-                        <Spinner label={busy} />
+                        <div className="progress">
+                            <Spinner label={busy} />
+                            {canCancel && <Button onClick={() => cancel.current?.abort()}>Cancel</Button>}
+                        </div>
                     )}
                 </div>
             )}
@@ -327,8 +337,9 @@ export default function App() {
                 </Dialog>
             )}
 
+            {/* An alert, so a click beside it can't throw the result away. */}
             {summary && (
-                <Dialog open onOpenChange={closeDialog}>
+                <Dialog open modalType="alert" onOpenChange={closeDialog}>
                     <DialogSurface>
                         <DialogBody>
                             <DialogTitle>{summary.hasWarnings ? "Done, with warnings" : "Done"}</DialogTitle>

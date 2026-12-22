@@ -1,6 +1,6 @@
 import type { Operation } from "../domain/plan";
 import type { BusinessUnitMode, HeldRoles, RoleData, SecurityRole, Target, TargetType } from "../domain/types";
-import { flag, formatted, id, queryAll, text, type Row } from "./query";
+import { flag, formatted, id, message, queryAll, text, type Row } from "./query";
 
 /** Targets per request when reading held roles. Keeps the URL well below the limit. */
 const TARGETS_PER_REQUEST = 50;
@@ -28,7 +28,7 @@ export async function loadBusinessUnitMode(): Promise<BusinessUnitMode> {
     }
 }
 
-export async function loadRoleData(onProgress?: (message: string) => void): Promise<RoleData> {
+export async function loadRoleData(onProgress?: (text: string) => void): Promise<RoleData> {
     const counts = { teams: 0, users: 0, roles: 0 };
     const progress = (name: keyof typeof counts) => (count: number) => {
         counts[name] = count;
@@ -57,14 +57,14 @@ export async function loadRoleData(onProgress?: (message: string) => void): Prom
     };
 }
 
-/** Reads the roles each target holds directly, right before a change is planned. */
-export async function loadHeldRoles(type: TargetType, targetIds: string[], onProgress?: (done: number) => void): Promise<HeldRoles> {
+/** Reads the roles each target holds directly, right before a change is planned. Incomplete if the signal was aborted. */
+export async function loadHeldRoles(type: TargetType, targetIds: string[], onProgress?: (done: number) => void, signal?: AbortSignal): Promise<HeldRoles> {
     const [set, column] = type === "team" ? ["teamrolescollection", "teamid"] : ["systemuserrolescollection", "systemuserid"];
     const held: HeldRoles = new Map(targetIds.map((targetId) => [targetId, new Set()]));
     const batches: string[][] = [];
     for (let start = 0; start < targetIds.length; start += TARGETS_PER_REQUEST) batches.push(targetIds.slice(start, start + TARGETS_PER_REQUEST));
 
-    for (let start = 0; start < batches.length; start += PARALLEL) {
+    for (let start = 0; start < batches.length && !signal?.aborted; start += PARALLEL) {
         const pages = await Promise.all(
             batches.slice(start, start + PARALLEL).map((batch) => queryAll(`${set}?$select=${column},roleid&$filter=${batch.map((targetId) => `${column} eq ${targetId}`).join(" or ")}`)),
         );
@@ -76,11 +76,8 @@ export async function loadHeldRoles(type: TargetType, targetIds: string[], onPro
 
 export interface ChangeResult {
     operation: Operation;
-    /** "unchanged": the exact role was refused, and the target already held its own copy. */
-    outcome: "applied" | "applied-with-fallback" | "unchanged" | "failed";
-    /** The role that was really assigned or removed. */
-    role: SecurityRole;
-    message?: string;
+    /** Why Dataverse refused the change. Not set if it went through. */
+    error?: string;
 }
 
 export interface ChangeLog {
@@ -90,53 +87,29 @@ export interface ChangeLog {
 }
 
 interface ApplyOptions {
-    held: HeldRoles;
     /** Throws when it is no longer safe to write, such as after a connection change. */
     checkBeforeWrite: () => Promise<void>;
     onProgress?: (completed: number) => void;
     signal?: AbortSignal;
 }
 
-const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
-
 /** Applies planned changes one at a time, so each has its own result. One failure doesn't stop the rest. */
-export async function applyOperations(operations: Operation[], { held, checkBeforeWrite, onProgress, signal }: ApplyOptions): Promise<ChangeLog> {
+export async function applyOperations(operations: Operation[], { checkBeforeWrite, onProgress, signal }: ApplyOptions): Promise<ChangeLog> {
     const results: ChangeResult[] = [];
     for (const operation of operations) {
         if (signal?.aborted) return { results, stopped: "Cancelled." };
         try {
             await checkBeforeWrite();
         } catch (cause) {
-            return { results, stopped: messageOf(cause) };
+            return { results, stopped: message(cause) };
         }
-        results.push(await applyOperation(operation, held));
+        results.push({ operation, error: await write(operation).then(() => undefined, message) });
         onProgress?.(results.length);
     }
     return { results };
 }
 
-async function applyOperation(operation: Operation, held: HeldRoles): Promise<ChangeResult> {
-    const { action, target, role, fallbackRole, hasNoCopy } = operation;
+function write({ action, target, role }: Operation): Promise<void> {
     const [entity, relationship] = target.type === "team" ? ["team", "teamroles_association"] : ["systemuser", "systemuserroles_association"];
-    const associate = async (roleId: string) => {
-        await window.dataverseAPI.associate(entity, target.id, relationship, "role", roleId);
-        held.get(target.id)?.add(roleId);
-    };
-
-    try {
-        if (action === "add") await associate(role.id);
-        else await window.dataverseAPI.disassociate(entity, target.id, relationship, role.id);
-        return { operation, outcome: "applied", role };
-    } catch (cause) {
-        const message = messageOf(cause);
-        if (!fallbackRole) return { operation, outcome: "failed", role, message: hasNoCopy ? `${message} There is no copy of this role in ${target.businessUnitName || "the target's business unit"}.` : message };
-        if (held.get(target.id)?.has(fallbackRole.id)) return { operation, outcome: "unchanged", role: fallbackRole };
-        try {
-            await associate(fallbackRole.id);
-            return { operation, outcome: "applied-with-fallback", role: fallbackRole };
-        } catch (fallbackCause) {
-            const fallbackMessage = messageOf(fallbackCause);
-            return { operation, outcome: "failed", role, message: fallbackMessage === message ? message : `${message} The copy in ${fallbackRole.businessUnitName} failed too: ${fallbackMessage}` };
-        }
-    }
+    return action === "add" ? window.dataverseAPI.associate(entity, target.id, relationship, "role", role.id) : window.dataverseAPI.disassociate(entity, target.id, relationship, role.id);
 }

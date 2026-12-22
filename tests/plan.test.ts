@@ -9,8 +9,8 @@ const team: Target = { id: "team", name: "Sales Team", businessUnitId: "bu-a", b
 const allRoles = [root, copy, other];
 
 const plan = (request: Partial<PlanRequest>, ...held: SecurityRole[]) => {
-    const { operations, unchanged } = planChanges({ action: "add", allBusinessUnits: false, targets: [team], checkedRoles: [root], allRoles, held: new Map([[team.id, new Set(held.map((role) => role.id))]]), businessUnitMode: "modernized", ...request });
-    return { changes: operations.map(({ role }) => role.id), fallbacks: operations.map(({ fallbackRole }) => fallbackRole?.id), hasNoCopy: operations.map((operation) => operation.hasNoCopy), unchanged };
+    const { operations, unchanged, withoutCopy, unknownRoles } = planChanges({ action: "add", allBusinessUnits: false, targets: [team], checkedRoles: [root], allRoles, held: new Map([[team.id, new Set(held.map((role) => role.id))]]), businessUnitMode: "modernized", ...request });
+    return { changes: operations.map(({ role }) => role.id), ownCopies: operations.map(({ ownCopy }) => ownCopy?.id), unchanged, withoutCopy: withoutCopy.map(({ role }) => role.id), unknownRoles: unknownRoles.map(({ id }) => id) };
 };
 
 describe("planChanges: add", () => {
@@ -18,22 +18,22 @@ describe("planChanges: add", () => {
         expect(plan({ checkedRoles: [root, other] }, root)).toMatchObject({ changes: ["other"], unchanged: 1 });
     });
 
-    it("never swaps the business unit when modernized", () => {
-        expect(plan({}, copy)).toMatchObject({ changes: ["root"], fallbacks: [undefined], unchanged: 0 });
+    it("assigns exactly the checked copy when modernized", () => {
+        expect(plan({}, copy)).toMatchObject({ changes: ["root"], ownCopies: [undefined], unchanged: 0 });
     });
 
-    it("offers the target's own copy when classic or unknown", () => {
-        expect(plan({ businessUnitMode: "classic" })).toMatchObject({ changes: ["root"], fallbacks: ["copy"], hasNoCopy: [false] });
-        expect(plan({ businessUnitMode: "unknown" })).toMatchObject({ fallbacks: ["copy"], hasNoCopy: [false] });
-    });
-
-    it("knows in classic mode that the target's own copy is the same role", () => {
+    it("assigns the target's own copy when classic", () => {
+        expect(plan({ businessUnitMode: "classic" })).toMatchObject({ changes: ["copy"], ownCopies: [undefined] });
         expect(plan({ businessUnitMode: "classic" }, copy)).toMatchObject({ changes: [], unchanged: 1 });
     });
 
-    it("tells a missing copy from a role that already is the target's own copy", () => {
-        expect(plan({ businessUnitMode: "classic", checkedRoles: [other] })).toMatchObject({ fallbacks: [undefined], hasNoCopy: [true] });
-        expect(plan({ businessUnitMode: "classic", checkedRoles: [copy] })).toMatchObject({ fallbacks: [undefined], hasNoCopy: [false] });
+    it("leaves out a role without a copy in the target's business unit when classic", () => {
+        expect(plan({ businessUnitMode: "classic", checkedRoles: [other] })).toMatchObject({ changes: [], unchanged: 0, withoutCopy: ["other"] });
+    });
+
+    it("assigns the checked copy when the mode is unknown, and only names the target's own", () => {
+        expect(plan({ businessUnitMode: "unknown" })).toMatchObject({ changes: ["root"], ownCopies: ["copy"] });
+        expect(plan({ businessUnitMode: "unknown", checkedRoles: [copy] })).toMatchObject({ changes: ["copy"], ownCopies: [undefined] });
     });
 });
 
@@ -47,8 +47,14 @@ describe("planChanges: remove", () => {
         expect(plan({ action: "remove", allBusinessUnits: true, checkedRoles: [root, copy] }, root, copy)).toMatchObject({ changes: ["root", "copy"], unchanged: 0 });
     });
 
-    it("finds the target's own copy in classic mode", () => {
-        expect(plan({ action: "remove", businessUnitMode: "classic" }, copy)).toMatchObject({ changes: ["copy"] });
+    it("finds every copy in classic mode", () => {
+        expect(plan({ action: "remove", businessUnitMode: "classic" }, root, copy)).toMatchObject({ changes: ["root", "copy"] });
+    });
+
+    it("reports a held role that is missing from the loaded list when every copy should go", () => {
+        const newer = { ...root, id: "newer" };
+        expect(plan({ action: "remove", allBusinessUnits: true }, root, newer)).toMatchObject({ changes: ["root"], unknownRoles: ["team"] });
+        expect(plan({ action: "remove" }, root, newer)).toMatchObject({ unknownRoles: [] });
     });
 });
 

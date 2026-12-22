@@ -8,8 +8,8 @@ const team: Target = { id: guid(1), name: "Sales Team", businessUnitId: guid(90)
 const user: Target = { ...team, id: guid(2), name: "Anna Adler", type: "user", teamType: "" };
 const role: SecurityRole = { id: guid(10), rootRoleId: guid(10), name: "Salesperson", businessUnitId: guid(91), businessUnitName: "Contoso" };
 const copy: SecurityRole = { ...role, id: guid(11), businessUnitId: guid(90), businessUnitName: "Sales" };
-const add = (target: Target, extra: Partial<Operation> = {}): Operation => ({ action: "add", target, role, ...extra });
-const options = (held = new Map([[team.id, new Set<string>()], [user.id, new Set<string>()]])) => ({ held, checkBeforeWrite: async () => undefined });
+const add = (target: Target): Operation => ({ action: "add", target, role });
+const checkBeforeWrite = async () => undefined;
 
 describe("loadRoleData", () => {
     it("follows every next-page link beyond 5,000 rows", async () => {
@@ -63,13 +63,20 @@ describe("loadHeldRoles", () => {
         expect([...held.values()].every((roles) => roles.size === 2)).toBe(true);
         expect(Math.max(...host.requests.map((path) => path.length))).toBeLessThan(4000);
     });
+
+    it("stops reading when cancelled", async () => {
+        const host = new FakeHost().install();
+        const controller = new AbortController();
+        await loadHeldRoles("user", Array.from({ length: 1000 }, (_, index) => guid(index)), () => controller.abort(), controller.signal);
+        expect(host.requests).toHaveLength(5);
+    });
 });
 
 describe("applyOperations", () => {
     it("uses the right relationship for teams and users", async () => {
         const host = new FakeHost().install();
         const onProgress = vi.fn();
-        const log = await applyOperations([add(team), add(user), { action: "remove", target: user, role }], { ...options(), onProgress });
+        const log = await applyOperations([add(team), add(user), { action: "remove", target: user, role }], { checkBeforeWrite, onProgress });
 
         expect(host.writes).toEqual([
             ["associate", "team", team.id, "teamroles_association", "role", role.id],
@@ -80,34 +87,24 @@ describe("applyOperations", () => {
         expect(onProgress.mock.calls).toEqual([[1], [2], [3]]);
     });
 
-    it("falls back once to the copy in the target's business unit", async () => {
+    it("tries each change once, reports the reason and carries on", async () => {
         const host = new FakeHost().install();
-        const sibling = { ...role, id: guid(12) };
-        host.refuse = (_target, id) => (id === copy.id ? undefined : "Wrong business unit.");
-
-        const { results } = await applyOperations([add(team, { fallbackRole: copy }), add(team, { role: sibling, fallbackRole: copy })], options());
-
-        expect(results.map((result) => [result.outcome, result.role.id])).toEqual([["applied-with-fallback", copy.id], ["unchanged", copy.id]]);
-        expect(host.writes).toHaveLength(1);
-    });
-
-    it("reports a failure with its reason and carries on", async () => {
-        const host = new FakeHost().install();
-        host.refuse = (target) => (target === team.id ? "Not allowed." : undefined);
-        const { results } = await applyOperations([add(team, { hasNoCopy: true }), add(user)], options());
-        expect(results.map((result) => result.outcome)).toEqual(["failed", "applied"]);
-        expect(results[0].message).toBe("Not allowed. There is no copy of this role in Sales.");
+        const tried: string[] = [];
+        host.refuse = (target, id) => (tried.push(id), target === team.id ? "Error invoking remote method 'associate': Error: Not allowed." : undefined);
+        const { results } = await applyOperations([{ ...add(team), ownCopy: copy }, add(user)], { checkBeforeWrite });
+        expect(results.map((result) => result.error)).toEqual(["Not allowed.", undefined]);
+        expect(tried).toEqual([role.id, role.id]);
     });
 
     it("stops on cancel and on a changed connection, and keeps the results so far", async () => {
         const host = new FakeHost().install();
         const controller = new AbortController();
-        const cancelled = await applyOperations([add(team), add(user)], { ...options(), signal: controller.signal, onProgress: () => controller.abort() });
-        expect(cancelled).toMatchObject({ stopped: "Cancelled.", results: [{ outcome: "applied" }] });
+        const cancelled = await applyOperations([add(team), add(user)], { checkBeforeWrite, signal: controller.signal, onProgress: () => controller.abort() });
+        expect(cancelled).toMatchObject({ stopped: "Cancelled.", results: [{ operation: { target: team } }] });
 
-        const checkBeforeWrite = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error("The connection has changed."));
-        const changed = await applyOperations([add(team), add(user)], { ...options(), checkBeforeWrite });
-        expect(changed).toMatchObject({ stopped: "The connection has changed.", results: [{ outcome: "applied" }] });
+        const check = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error("The connection has changed."));
+        const changed = await applyOperations([add(team), add(user)], { checkBeforeWrite: check });
+        expect(changed).toMatchObject({ stopped: "The connection has changed.", results: [{ operation: { target: team } }] });
         expect(host.writes).toHaveLength(2);
     });
 });

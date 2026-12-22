@@ -15,7 +15,9 @@ export async function queryAll(path: string, onProgress?: (count: number) => voi
     let next: string | undefined = path;
     while (next) {
         const page: { value?: Row[]; "@odata.nextLink"?: string } = await window.dataverseAPI.queryData(next);
-        for (const row of page.value ?? []) rows.push(row);
+        // The host answers {} when it can't read the response. That must not look like "no rows".
+        if (!Array.isArray(page.value)) throw new Error("Dataverse returned an unexpected answer.");
+        for (const row of page.value) rows.push(row);
         onProgress?.(rows.length);
         const link = page["@odata.nextLink"];
         next = link ? toQueryPath(link) : undefined;
