@@ -1,0 +1,113 @@
+import { describe, expect, it, vi } from "vitest";
+import { applyOperations, loadBusinessUnitMode, loadHeldRoles, loadRoleData } from "../src/data/dataverse";
+import type { Operation } from "../src/domain/plan";
+import type { SecurityRole, Target } from "../src/domain/types";
+import { businessUnit, FakeHost, guid } from "./fakeHost";
+
+const team: Target = { id: guid(1), name: "Sales Team", businessUnitId: guid(90), businessUnitName: "Sales", type: "team", teamType: "Owner", isAgentTeam: false, isDisabled: false };
+const user: Target = { ...team, id: guid(2), name: "Anna Adler", type: "user", teamType: "" };
+const role: SecurityRole = { id: guid(10), rootRoleId: guid(10), name: "Salesperson", businessUnitId: guid(91), businessUnitName: "Contoso" };
+const copy: SecurityRole = { ...role, id: guid(11), businessUnitId: guid(90), businessUnitName: "Sales" };
+const add = (target: Target, extra: Partial<Operation> = {}): Operation => ({ action: "add", target, role, ...extra });
+const options = (held = new Map([[team.id, new Set<string>()], [user.id, new Set<string>()]])) => ({ held, checkBeforeWrite: async () => undefined });
+
+describe("loadRoleData", () => {
+    it("follows every next-page link beyond 5,000 rows", async () => {
+        const host = new FakeHost().install();
+        host.sets.systemusers = Array.from({ length: 12001 }, (_, index) => ({ systemuserid: guid(index), fullname: `User ${index}`, isdisabled: index === 7, ...businessUnit(90, "Sales") }));
+
+        const data = await loadRoleData();
+
+        expect(new Set(data.users.map((item) => item.id)).size).toBe(12001);
+        expect(data.users.filter((item) => item.isDisabled).map((item) => item.name)).toEqual(["User 7"]);
+        expect(data.users[0]).toMatchObject({ type: "user", businessUnitId: guid(90), businessUnitName: "Sales" });
+        expect(host.requests.filter((path) => path.startsWith("systemusers")).slice(1)).toEqual([expect.stringMatching(/^systemusers\?.*skiptoken=5000$/), expect.stringMatching(/^systemusers\?.*skiptoken=10000$/)]);
+    });
+
+    it("leaves out access teams and marks agent teams", async () => {
+        const host = new FakeHost().install();
+        host.sets.teams = [
+            { teamid: guid(1), name: "Owner team", teamtype: 0, description: null },
+            { teamid: guid(2), name: "Access team", teamtype: 1, description: null },
+            { teamid: guid(3), name: "Bot team", teamtype: 0, description: "Created by Power Virtual Agents" },
+        ];
+        expect((await loadRoleData()).teams.map((item) => [item.name, item.isAgentTeam])).toEqual([["Bot team", true], ["Owner team", false]]);
+    });
+});
+
+describe("loadBusinessUnitMode", () => {
+    const setting = (value: string) => `<OrgSettings><EnableOwnershipAcrossBusinessUnits>${value}</EnableOwnershipAcrossBusinessUnits></OrgSettings>`;
+    it.each([["true", "modernized"], ["1", "modernized"], ["false", "classic"]])("reads %s as %s", async (value, mode) => {
+        new FakeHost().install().sets.organizations = [{ orgdborgsettings: setting(value) }];
+        expect(await loadBusinessUnitMode()).toBe(mode);
+    });
+
+    it("is classic without the setting, and unknown without read access", async () => {
+        const host = new FakeHost().install();
+        expect(await loadBusinessUnitMode()).toBe("classic");
+        host.denied = ["organizations"];
+        expect(await loadBusinessUnitMode()).toBe("unknown");
+    });
+});
+
+describe("loadHeldRoles", () => {
+    it("reads the roles of many users in batches, across pages", async () => {
+        const host = new FakeHost().install();
+        host.pageSize = 60;
+        const ids = Array.from({ length: 120 }, (_, index) => guid(index));
+        host.sets.systemuserrolescollection = [...ids, guid(999)].flatMap((systemuserid) => [{ systemuserid, roleid: role.id }, { systemuserid, roleid: copy.id }]);
+
+        const held = await loadHeldRoles("user", ids);
+
+        expect(held.size).toBe(120);
+        expect([...held.values()].every((roles) => roles.size === 2)).toBe(true);
+        expect(Math.max(...host.requests.map((path) => path.length))).toBeLessThan(4000);
+    });
+});
+
+describe("applyOperations", () => {
+    it("uses the right relationship for teams and users", async () => {
+        const host = new FakeHost().install();
+        const onProgress = vi.fn();
+        const log = await applyOperations([add(team), add(user), { action: "remove", target: user, role }], { ...options(), onProgress });
+
+        expect(host.writes).toEqual([
+            ["associate", "team", team.id, "teamroles_association", "role", role.id],
+            ["associate", "systemuser", user.id, "systemuserroles_association", "role", role.id],
+            ["disassociate", "systemuser", user.id, "systemuserroles_association", role.id],
+        ]);
+        expect(log.stopped).toBeUndefined();
+        expect(onProgress.mock.calls).toEqual([[1], [2], [3]]);
+    });
+
+    it("falls back once to the copy in the target's business unit", async () => {
+        const host = new FakeHost().install();
+        const sibling = { ...role, id: guid(12) };
+        host.refuse = (_target, id) => (id === copy.id ? undefined : "Wrong business unit.");
+
+        const { results } = await applyOperations([add(team, { fallbackRole: copy }), add(team, { role: sibling, fallbackRole: copy })], options());
+
+        expect(results.map((result) => [result.outcome, result.role.id])).toEqual([["applied-with-fallback", copy.id], ["unchanged", copy.id]]);
+        expect(host.writes).toHaveLength(1);
+    });
+
+    it("reports a failure with its reason and carries on", async () => {
+        const host = new FakeHost().install();
+        host.refuse = (target) => (target === team.id ? "Not allowed." : undefined);
+        const { results } = await applyOperations([add(team, { hasNoCopy: true }), add(user)], options());
+        expect(results.map((result) => result.outcome)).toEqual(["failed", "applied"]);
+        expect(results[0].message).toBe("Not allowed. There is no copy of this role in Sales.");
+    });
+
+    it("stops on cancel and on a changed connection, and keeps the results so far", async () => {
+        const host = new FakeHost().install();
+        const controller = new AbortController();
+        const cancelled = await applyOperations([add(team), add(user)], { ...options(), signal: controller.signal, onProgress: () => controller.abort() });
+        expect(cancelled).toMatchObject({ stopped: "Cancelled.", results: [{ outcome: "applied" }] });
+
+        const checkBeforeWrite = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error("The connection has changed."));
+        const changed = await applyOperations([add(team), add(user)], { ...options(), checkBeforeWrite });
+        expect(changed).toMatchObject({ stopped: "The connection has changed.", results: [{ outcome: "applied" }] });
+        expect(host.writes).toHaveLength(2);
+    });
+});

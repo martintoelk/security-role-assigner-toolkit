@@ -1,186 +1,328 @@
-import { Button, Checkbox, FluentProvider, Input, Toolbar, ToolbarButton, webLightTheme } from "@fluentui/react-components";
+import { Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, FluentProvider, Input, ProgressBar, Spinner, Tab, TabList, webDarkTheme, webLightTheme } from "@fluentui/react-components";
 import { useMemo, useRef, useState } from "react";
-import { applyRoleChangeOperations, loadSecurityRoleData, RoleChangeCancelledError, type RoleChangeResult } from "./data/dataverse";
-import { createRoleChangeOperations, createRoleChangePreview } from "./domain/preview";
-import { targetsFor, type ChangeAction, type RoleData, type Target, type TargetType } from "./domain/types";
+import { applyOperations, loadHeldRoles, loadRoleData } from "./data/dataverse";
+import { planChanges, type Plan } from "./domain/plan";
+import { onePerRole, type BusinessUnitMode, type ChangeAction, type HeldRoles, type RoleData, type SecurityRole, type Target, type TargetType } from "./domain/types";
+import { openInInspector } from "./ui/inspector";
+import { confirmation, summarize, type Confirmation, type Summary } from "./ui/messages";
+import { SelectionList, type Column } from "./ui/SelectionList";
+import { activeConnection, useTheme, type Connection } from "./ui/useHost";
 
-function includesQuery(name: string, businessUnit: string, query: string) {
-    const normalized = query.trim().toLocaleLowerCase();
-    return !normalized || `${name} ${businessUnit}`.toLocaleLowerCase().includes(normalized);
+interface Data extends RoleData {
+    connection: Connection;
 }
 
-function selectWithRange<T extends { id: string }>(items: T[], selectedItems: string[], itemId: string, shiftKey: boolean, anchorId: string | undefined, update: (next: string[]) => void): string | undefined {
-    const selectedIndex = items.findIndex((item) => item.id === itemId);
-    const anchorIndex = anchorId ? items.findIndex((item) => item.id === anchorId) : -1;
-    if (shiftKey && selectedIndex >= 0 && anchorIndex >= 0) {
-        const [start, end] = [selectedIndex, anchorIndex].sort((left, right) => left - right);
-        update([...new Set([...selectedItems, ...items.slice(start, end + 1).map((item) => item.id)])]);
-        return anchorId;
-    }
-    update(selectedItems.includes(itemId) ? selectedItems.filter((id) => id !== itemId) : [...selectedItems, itemId]);
-    return itemId;
+interface Pending {
+    action: ChangeAction;
+    plan: Plan;
+    held: HeldRoles;
+    confirmation: Confirmation;
 }
 
-function formatDuration(milliseconds: number) {
-    const seconds = Math.max(1, Math.ceil(milliseconds / 1000));
+interface Progress {
+    completed: number;
+    total: number;
+    startedAt: number;
+    stopping?: boolean;
+}
+
+const NONE: ReadonlySet<string> = new Set();
+const MODE_LABEL: Record<BusinessUnitMode, string> = { modernized: "Modernized BU", classic: "Classic BU", unknown: "Unknown BU mode" };
+
+const ROLE_COLUMNS: Column<SecurityRole>[] = [
+    { header: "Security Role", width: "1.4fr", value: (role) => role.name },
+    { header: "Business Unit", width: "1fr", value: (role) => role.businessUnitName },
+];
+const CLASSIC_ROLE_COLUMNS = ROLE_COLUMNS.slice(0, 1);
+const TARGET_COLUMNS: Record<TargetType, Column<Target>[]> = {
+    team: [
+        { header: "Team", width: "1.4fr", value: (team) => team.name },
+        { header: "Business Unit", width: "1fr", value: (team) => team.businessUnitName },
+        { header: "Type", width: "0.7fr", value: (team) => team.teamType },
+    ],
+    user: [
+        { header: "User", width: "1.4fr", value: (user) => user.name },
+        { header: "Business Unit", width: "1fr", value: (user) => user.businessUnitName },
+        { header: "Disabled", width: "0.7fr", value: (user) => (user.isDisabled ? "Yes" : "") },
+    ],
+};
+
+const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+const matches = (filter: string, ...fields: string[]) => {
+    const query = filter.trim().toLocaleLowerCase();
+    return !query || fields.some((field) => field.toLocaleLowerCase().includes(query));
+};
+const toggled = (current: ReadonlySet<string>, ids: string[], checked: boolean): ReadonlySet<string> => {
+    const next = new Set(current);
+    ids.forEach((id) => (checked ? next.add(id) : next.delete(id)));
+    return next;
+};
+const timeLeft = ({ completed, total, startedAt }: Progress) => {
+    const seconds = Math.ceil(((Date.now() - startedAt) / completed) * (total - completed) / 1000);
     return seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
-}
+};
 
-function formatResultSummary(results: RoleChangeResult[]) {
-    const applied = results.filter((result) => result.outcome !== "failed").length;
-    const fallbacks = results.filter((result) => result.outcome === "applied-with-fallback").length;
-    const failures = results.filter((result) => result.outcome === "failed");
-    const failureDetails = failures.map((result) => `${result.operation.target.name}: ${result.message}`).join("; ");
-    return `${applied} role assignment change(s) applied${fallbacks ? ` (${fallbacks} using a classic-BU role copy)` : ""}; ${failures.length} failed${failures.length ? ` — ${failureDetails}` : ""}.`;
-}
-
-function App() {
-    const [data, setData] = useState<RoleData>();
-    const [mode, setMode] = useState<TargetType>("team");
-    const [action, setAction] = useState<ChangeAction>("add");
+export default function App() {
+    const theme = useTheme();
+    const [data, setData] = useState<Data>();
+    const [type, setType] = useState<TargetType>("team");
     const [roleFilter, setRoleFilter] = useState("");
     const [targetFilter, setTargetFilter] = useState("");
-    const [selectedTargets, setSelectedTargets] = useState<string[]>([]);
-    const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
-    const [removeFromAllBusinessUnits, setRemoveFromAllBusinessUnits] = useState(false);
+    const [checkedRoleIds, setCheckedRoleIds] = useState(NONE);
+    const [checkedTargetIds, setCheckedTargetIds] = useState(NONE);
+    const [ignoreAgentTeams, setIgnoreAgentTeams] = useState(true);
+    const [allBusinessUnits, setAllBusinessUnits] = useState(false);
+    const [busy, setBusy] = useState("");
+    const [progress, setProgress] = useState<Progress>();
     const [error, setError] = useState("");
-    const [result, setResult] = useState("");
-    const [operationResults, setOperationResults] = useState<RoleChangeResult[]>([]);
-    const [progress, setProgress] = useState<{ completed: number; total: number; startedAt: number }>();
-    const [loading, setLoading] = useState(false);
-    const roleSelectionAnchor = useRef<string | undefined>(undefined);
-    const targetSelectionAnchor = useRef<string | undefined>(undefined);
-    const operationController = useRef<AbortController>();
+    const [pending, setPending] = useState<Pending>();
+    const [summary, setSummary] = useState<Summary>();
+    const cancel = useRef<AbortController>();
 
-    const businessUnitName = (id: string, name?: string) => name || data?.businessUnits.find((businessUnit) => businessUnit.id === id)?.name || id;
-    const targets = useMemo(() => data ? targetsFor(data, mode).filter((target) => includesQuery(target.name, businessUnitName(target.businessUnitId, target.businessUnitName), targetFilter)) : [], [data, mode, targetFilter]);
-    const roles = useMemo(() => data ? data.roles.filter((role) => includesQuery(role.name, businessUnitName(role.businessUnitId, role.businessUnitName), roleFilter)) : [], [data, roleFilter]);
-    const selectedTargetItems = useMemo(() => data ? targetsFor(data, mode).filter((target) => selectedTargets.includes(target.id)) : [], [data, mode, selectedTargets]);
-    const preview = useMemo(() => data ? createRoleChangePreview({ action, removeFromAllBusinessUnits, targets: selectedTargetItems, roles: data.roles, selectedRoleIds: selectedRoles, assignments: data.assignments, businessUnitMode: data.businessUnitMode }) : undefined, [action, data, removeFromAllBusinessUnits, selectedRoles, selectedTargetItems]);
+    const isClassic = data?.businessUnitMode === "classic";
+    const roles = useMemo(() => (data ? (isClassic ? onePerRole(data.roles) : data.roles) : []), [data, isClassic]);
+    const targets = useMemo(() => (data ? (type === "user" ? data.users : data.teams.filter((team) => !(ignoreAgentTeams && team.isAgentTeam))) : []), [data, type, ignoreAgentTeams]);
+    const shownRoles = useMemo(() => roles.filter((role) => matches(roleFilter, role.name, isClassic ? "" : role.businessUnitName)), [roles, isClassic, roleFilter]);
+    const shownTargets = useMemo(() => targets.filter((target) => matches(targetFilter, target.name, target.businessUnitName)), [targets, targetFilter]);
+    const checkedRoles = useMemo(() => roles.filter((role) => checkedRoleIds.has(role.id)), [roles, checkedRoleIds]);
+    // Only the list on screen counts: users checked earlier never join a change to teams.
+    const checkedTargets = useMemo(() => targets.filter((target) => checkedTargetIds.has(target.id)), [targets, checkedTargetIds]);
 
-    const load = async () => {
-        setLoading(true);
+    const run = async (label: string, title: string, work: () => Promise<void>) => {
+        setBusy(label);
         setError("");
-        setResult("");
-        setOperationResults([]);
-        setProgress(undefined);
         try {
-            setData(await loadSecurityRoleData());
+            await work();
         } catch (cause) {
-            setError(`Could not load the selected Dataverse connection: ${cause instanceof Error ? cause.message : "Unknown error"}`);
+            setError(`${title}: ${message(cause)}`);
         } finally {
-            setLoading(false);
-        }
-    };
-
-    const apply = async (nextAction: ChangeAction) => {
-        if (!data) return;
-        if (mode !== "team") { setResult("Role changes are currently available for teams only."); return; }
-        setAction(nextAction);
-        setError("");
-        setResult("");
-        setOperationResults([]);
-        const request = { action: nextAction, removeFromAllBusinessUnits, targets: selectedTargetItems, roles: data.roles, selectedRoleIds: selectedRoles, assignments: data.assignments, businessUnitMode: data.businessUnitMode };
-        const operations = createRoleChangeOperations(request);
-        if (operations.length === 0) {
-            setResult("No changes to apply; the selected roles are already in the requested state.");
-            return;
-        }
-        setLoading(true);
-        const startedAt = Date.now();
-        const controller = new AbortController();
-        operationController.current = controller;
-        setProgress({ completed: 0, total: operations.length, startedAt });
-        try {
-            const results = await applyRoleChangeOperations(operations, (completed, total) => setProgress({ completed, total, startedAt }), controller.signal);
-            setData(await loadSecurityRoleData());
-            setResult(formatResultSummary(results));
-            setOperationResults(results);
-        } catch (cause) {
-            if (cause instanceof RoleChangeCancelledError) {
-                setData(await loadSecurityRoleData());
-                setResult("Operation cancelled. Completed changes were retained and assignments refreshed.");
-            } else {
-                setError(`Could not ${nextAction} the selected role assignments: ${cause instanceof Error ? cause.message : "Unknown error"}`);
-            }
-        } finally {
-            setLoading(false);
+            setBusy("");
             setProgress(undefined);
-            operationController.current = undefined;
         }
     };
 
-    const setTargetMode = (nextMode: TargetType) => {
-        setMode(nextMode);
-        setSelectedTargets([]);
-        setTargetFilter("");
-        targetSelectionAnchor.current = undefined;
+    /** Rows from one environment must never be applied to another. */
+    const sameConnection = async (expected = data?.connection) => {
+        if ((await activeConnection()).id !== expected?.id) throw new Error("The connection has changed. Click Load / Refresh first.");
     };
-    const targetTitle = mode === "team" ? "Teams" : "Users";
-    const targetTypeTitle = mode === "team" ? "Type" : "Disabled";
-    const businessUnitModeLabel = data?.businessUnitMode === "modernized" ? "Modernized BU" : "Traditional BU";
 
-    return <FluentProvider theme={webLightTheme} className="fluent-host">
-        <main className="tool-shell" aria-labelledby="tool-title">
-            <Toolbar className="command-bar" aria-label="Security role assignment commands">
-                <ToolbarButton icon={<span className="command-icon refresh-icon">↻</span>} onClick={load} disabled={loading}>
-                    {loading ? "Loading…" : "Load / Refresh"}
-                </ToolbarButton>
-                <Checkbox className="remove-all-toggle" checked={removeFromAllBusinessUnits} disabled={action === "add"} label="Remove from all BUs" onChange={(_, state) => setRemoveFromAllBusinessUnits(Boolean(state.checked))} />
-            </Toolbar>
+    const load = () =>
+        run("Loading teams, users and security roles...", "Load failed", async () => {
+            const connection = await activeConnection();
+            const loaded = await loadRoleData(setBusy);
+            await sameConnection(connection);
+            setData({ ...loaded, connection });
+            setCheckedRoleIds(NONE);
+            setCheckedTargetIds(NONE);
+        });
 
-            <header className="tool-heading">
-                <div><h1 id="tool-title">BU Security Role Assigner</h1><p>Assign security roles by business unit.</p></div>
-                {data && <span className="modernized-mode">▦ {businessUnitModeLabel}</span>}
-            </header>
+    /** Reads what the checked rows hold right now, then shows every change for confirmation. */
+    const ask = (action: ChangeAction) => {
+        if (!data) return;
+        if (checkedTargets.length === 0 || checkedRoles.length === 0) return setError(`Check at least one ${type} and one role.`);
+        void run("Reading current roles...", "Could not prepare the change", async () => {
+            await sameConnection();
+            const held = await loadHeldRoles(type, checkedTargets.map((target) => target.id), (done) => setBusy(`Reading current roles... ${done.toLocaleString()} of ${checkedTargets.length.toLocaleString()} ${type}s`));
+            const { businessUnitMode, connection, roles: allRoles } = data;
+            const plan = planChanges({ action, allBusinessUnits, targets: checkedTargets, checkedRoles, allRoles, held, businessUnitMode });
+            if (plan.operations.length === 0) return setError(`Nothing to change: ${action === "add" ? "the checked role(s) are already assigned" : `none of the checked role(s) is assigned to the checked ${type}(s)`}.`);
+            const shownIds = new Set([...shownRoles, ...shownTargets].map((row) => row.id));
+            const hiddenCount = [...checkedRoles, ...checkedTargets].filter((row) => !shownIds.has(row.id)).length;
+            setPending({ action, plan, held, confirmation: confirmation({ action, connection, businessUnitMode, allBusinessUnits, targets: checkedTargets, checkedRoles, hiddenCount, plan }) });
+        });
+    };
 
-            {error && <p className="error-message" role="alert">{error}</p>}
-            {!data && !error && <section className="empty-state"><h2>Ready to load</h2><p>Select <strong>Load / Refresh</strong> to retrieve roles, teams, and users from the active connection.</p></section>}
+    const apply = ({ action, plan: { operations }, held }: Pending) => {
+        setPending(undefined);
+        void run("Changing roles...", "Operation failed", async () => {
+            const controller = new AbortController();
+            cancel.current = controller;
+            const start = { completed: 0, total: operations.length, startedAt: Date.now() };
+            setProgress(start);
+            const log = await applyOperations(operations, {
+                held,
+                checkBeforeWrite: sameConnection,
+                onProgress: (completed) => setProgress((current) => ({ ...start, completed, stopping: current?.stopping })),
+                signal: controller.signal,
+            });
+            setSummary(summarize(log, action, operations.length, data?.businessUnitMode ?? "unknown"));
+        });
+    };
 
-            {data && <>
-                <section className="matrix-layout" aria-label="Role assignment selection">
-                    <section className="list-pane" aria-labelledby="roles-heading">
-                        <div className="mode-strip"><span className="mode-chip">▦ Mode: {businessUnitModeLabel}</span></div>
-                        <h2 id="roles-heading">Security roles (multi-select) — Business Unit shown</h2>
-                        <Input className="search-box" contentBefore={<span aria-hidden="true">⌕</span>} placeholder="Search…" value={roleFilter} onChange={(_, state) => setRoleFilter(state.value)} />
-                        <div className="data-grid roles-grid" role="listbox" aria-multiselectable="true" aria-label="Security roles">
-                            <div className="grid-header" role="presentation"><span>Security Role</span><span>Business Unit</span></div>
-                            <div className="grid-body">{roles.map((role) => <RoleRow key={role.id} role={role} businessUnitName={businessUnitName(role.businessUnitId, role.businessUnitName)} checked={selectedRoles.includes(role.id)} onToggle={(shiftKey) => { roleSelectionAnchor.current = selectWithRange(roles, selectedRoles, role.id, shiftKey, roleSelectionAnchor.current, setSelectedRoles); }} />)}</div>
+    const inspect = () => {
+        if (checkedTargets.length !== 1) return setError(`Check exactly one ${type} to inspect.`);
+        setError("");
+        openInInspector(checkedTargets[0]).catch((cause) => setError(message(cause)));
+    };
+
+    const idle = Boolean(data) && !busy;
+
+    return (
+        <FluentProvider theme={theme === "dark" ? webDarkTheme : webLightTheme} className="host">
+            <main>
+                <div className="toolbar">
+                    <Button appearance="primary" size="small" disabled={Boolean(busy)} onClick={() => void load()}>
+                        Load / Refresh
+                    </Button>
+                    <Checkbox label="Ignore Agent Teams" title="Hides the teams that Copilot Studio agents create for themselves." checked={ignoreAgentTeams} onChange={(_, state) => setIgnoreAgentTeams(Boolean(state.checked))} />
+                    {data && <span className="environment">{data.connection.name}</span>}
+                </div>
+
+                {error && (
+                    <p className="error" role="alert">
+                        {error}
+                    </p>
+                )}
+
+                <div className="columns">
+                    <section>
+                        <div className="strip">
+                            <strong>Security roles</strong>
+                            <span className="mode" title="Read from the environment. In classic mode every role is shown once, not once per business unit.">
+                                {data && `Mode: ${MODE_LABEL[data.businessUnitMode]}`}
+                            </span>
+                            <SelectButtons onSelect={() => setCheckedRoleIds(toggled(checkedRoleIds, shownRoles.map((role) => role.id), true))} onDeselect={() => setCheckedRoleIds(NONE)} />
                         </div>
+                        <Input size="small" type="search" placeholder="Search..." aria-label="Search roles" value={roleFilter} onChange={(_, state) => setRoleFilter(state.value)} />
+                        <SelectionList key={String(isClassic)} label="Security roles" items={shownRoles} columns={isClassic ? CLASSIC_ROLE_COLUMNS : ROLE_COLUMNS} checkedIds={checkedRoleIds} onToggle={(ids, checked) => setCheckedRoleIds(toggled(checkedRoleIds, ids, checked))} />
                     </section>
 
-                    <div className="action-column" aria-label="Choose the requested action">
-                        <Button appearance={action === "add" ? "primary" : "secondary"} icon={<span className="action-icon add-icon">+</span>} onClick={() => void apply("add")} disabled={loading}>Add roles to {mode === "team" ? "team(s)" : "user(s)"}</Button>
-                        <Button appearance={action === "remove" ? "primary" : "secondary"} className="remove-button" icon={<span className="action-icon remove-icon">−</span>} onClick={() => void apply("remove")} disabled={loading}>Remove roles from {mode === "team" ? "team(s)" : "user(s)"}</Button>
+                    <div className="actions">
+                        <Button className="add" disabled={!idle} onClick={() => ask("add")}>
+                            Add roles to {type}(s)
+                        </Button>
+                        <Button className="remove" disabled={!idle} onClick={() => ask("remove")}>
+                            Remove roles from {type}(s)
+                        </Button>
+                        <Checkbox
+                            label="Remove from all BUs"
+                            title={isClassic ? "Always on in classic mode, where a row stands for the role in every business unit." : "Remove only: also removes the copies of the checked role(s) from other business units."}
+                            checked={isClassic || allBusinessUnits}
+                            disabled={isClassic}
+                            onChange={(_, state) => setAllBusinessUnits(Boolean(state.checked))}
+                        />
                     </div>
 
-                    <section className="list-pane" aria-labelledby="targets-heading">
-                        <div className="mode-strip"><Toolbar aria-label="Target type"><ToolbarButton className="mode-switch" aria-pressed={mode === "team"} onClick={() => setTargetMode("team")}>♟ Mode: Teams</ToolbarButton><ToolbarButton className="mode-switch" aria-pressed={mode === "user"} onClick={() => setTargetMode("user")}>● Users</ToolbarButton></Toolbar></div>
-                        <h2 id="targets-heading">{targetTitle} (multi-select)</h2>
-                        <Input className="search-box" contentBefore={<span aria-hidden="true">⌕</span>} placeholder="Search…" value={targetFilter} onChange={(_, state) => setTargetFilter(state.value)} />
-                        <div className="data-grid targets-grid" role="listbox" aria-multiselectable="true" aria-label={targetTitle}>
-                            <div className="grid-header" role="presentation"><span>{mode === "team" ? "Team" : "User"}</span><span>Business Unit</span><span>{targetTypeTitle}</span></div>
-                            <div className="grid-body">{targets.map((target) => <TargetRow key={target.id} target={target} businessUnitName={businessUnitName(target.businessUnitId, target.businessUnitName)} checked={selectedTargets.includes(target.id)} mode={mode} onToggle={(shiftKey) => { targetSelectionAnchor.current = selectWithRange(targets, selectedTargets, target.id, shiftKey, targetSelectionAnchor.current, setSelectedTargets); }} />)}</div>
+                    <section>
+                        <div className="strip">
+                            <TabList size="small" selectedValue={type} disabled={Boolean(busy)} onTabSelect={(_, tab) => setType(tab.value as TargetType)}>
+                                <Tab value="team">Teams</Tab>
+                                <Tab value="user">Users</Tab>
+                            </TabList>
+                            <Button size="small" appearance="subtle" disabled={!idle} onClick={inspect}>
+                                Inspect in Role Inspector
+                            </Button>
+                            <SelectButtons onSelect={() => setCheckedTargetIds(toggled(checkedTargetIds, shownTargets.map((target) => target.id), true))} onDeselect={() => setCheckedTargetIds(NONE)} />
                         </div>
+                        <Input size="small" type="search" placeholder="Search..." aria-label={`Search ${type}s`} value={targetFilter} onChange={(_, state) => setTargetFilter(state.value)} />
+                        <SelectionList label={type === "team" ? "Teams" : "Users"} items={shownTargets} columns={TARGET_COLUMNS[type]} checkedIds={checkedTargetIds} onToggle={(ids, checked) => setCheckedTargetIds(toggled(checkedTargetIds, ids, checked))} />
                     </section>
-                </section>
+                </div>
 
-                <section className="operation-status" aria-live="polite"><strong>{action === "add" ? "Add" : "Remove"} preview</strong><span>{selectedRoles.length} role(s) × {selectedTargetItems.length} {mode}(s)</span><span className="preview-result">{preview?.applyCount ?? 0} change(s) ready; {preview?.skipCount ?? 0} safe skip(s)</span>{action === "remove" && removeFromAllBusinessUnits && <span className="warning-note">All BU copies will be included.</span>}</section>
-                {operationResults.length > 0 && <section className="operation-results" aria-label="Team role change results"><h2>Team role change results</h2><ul>{operationResults.map((change, index) => <li key={`${change.operation.target.id}:${change.role.id}:${index}`}><strong>{change.operation.target.name}</strong> — {change.role.name}: {change.outcome === "applied" ? "applied" : change.outcome === "applied-with-fallback" ? "applied with target-BU fallback" : `failed (${change.message})`}</li>)}</ul></section>}
-                {progress && <div className="operation-progress-overlay" role="alertdialog" aria-modal="true" aria-label="Applying role assignment changes"><section className="operation-progress"><h2>Applying role changes</h2><progress value={progress.completed} max={progress.total} /><span>{progress.completed === 0 ? `Preparing ${progress.total} change(s)` : `Applied ${progress.completed} of ${progress.total}`}</span><span>{progress.completed === 0 ? "Calculating ETA…" : progress.completed === progress.total ? "Refreshing assignments…" : `About ${formatDuration(((Date.now() - progress.startedAt) / progress.completed) * (progress.total - progress.completed))} remaining`}</span><Button className="cancel-operation" appearance="secondary" onClick={() => operationController.current?.abort()}>Cancel remaining changes</Button></section></div>}
-                {result && <p className="success-message" role="status">{result}</p>}
-            </>}
-        </main>
-    </FluentProvider>;
+                <footer>
+                    {data
+                        ? `Roles: ${shownRoles.length} shown (${roles.length} total, ${checkedRoles.length} checked)   |   ${type === "team" ? "Teams" : "Users"}: ${shownTargets.length} shown (${targets.length} total, ${checkedTargets.length} checked)`
+                        : "Click Load / Refresh to read the connected environment."}
+                </footer>
+            </main>
+
+            {busy && (
+                <div className="busy" role="status">
+                    {progress ? (
+                        <div className="progress">
+                            <strong>Changing roles</strong>
+                            <ProgressBar value={progress.completed} max={progress.total} />
+                            <p>
+                                {progress.completed} of {progress.total}
+                                {progress.completed > 0 && progress.completed < progress.total && `, about ${timeLeft(progress)} left`}
+                            </p>
+                            <Button
+                                disabled={progress.stopping}
+                                onClick={() => {
+                                    cancel.current?.abort();
+                                    setProgress({ ...progress, stopping: true });
+                                }}
+                            >
+                                {progress.stopping ? "Stopping..." : "Cancel remaining changes"}
+                            </Button>
+                        </div>
+                    ) : (
+                        <Spinner label={busy} />
+                    )}
+                </div>
+            )}
+
+            {/* Mounted only while needed, so a closing dialog never shows up empty. */}
+            {pending && (
+                <Dialog open modalType="alert">
+                    <DialogSurface>
+                        <DialogBody>
+                            <DialogTitle>{pending.confirmation.title}</DialogTitle>
+                            <DialogContent className="details">
+                                <p>
+                                    Environment: <strong>{pending.confirmation.environment}</strong>
+                                </p>
+                                <Lines lines={pending.confirmation.notes} />
+                                <strong>Changes:</strong>
+                                <Lines lines={pending.confirmation.changes} />
+                            </DialogContent>
+                            <DialogActions>
+                                <Button onClick={() => setPending(undefined)}>Cancel</Button>
+                                <Button appearance="primary" onClick={() => apply(pending)}>
+                                    {pending.action === "add" ? "Yes, assign" : "Yes, remove"}
+                                </Button>
+                            </DialogActions>
+                        </DialogBody>
+                    </DialogSurface>
+                </Dialog>
+            )}
+
+            {summary && (
+                <Dialog open modalType="alert">
+                    <DialogSurface>
+                        <DialogBody>
+                            <DialogTitle>{summary.hasWarnings ? "Done, with warnings" : "Done"}</DialogTitle>
+                            <DialogContent className="details">
+                                <p>{summary.title}</p>
+                                {summary.sections.map((section) => (
+                                    <div key={section.title}>
+                                        <strong>{section.title}:</strong>
+                                        <Lines lines={section.lines} />
+                                    </div>
+                                ))}
+                            </DialogContent>
+                            <DialogActions>
+                                <Button appearance="primary" onClick={() => setSummary(undefined)}>
+                                    Close
+                                </Button>
+                            </DialogActions>
+                        </DialogBody>
+                    </DialogSurface>
+                </Dialog>
+            )}
+        </FluentProvider>
+    );
 }
 
-function RoleRow({ role, businessUnitName, checked, onToggle }: { role: RoleData["roles"][number]; businessUnitName: string; checked: boolean; onToggle: (shiftKey: boolean) => void }) {
-    return <label className={`grid-row ${checked ? "is-selected" : ""}`} role="option" aria-selected={checked}><Checkbox aria-label={`Select ${role.name}`} checked={checked} onChange={(event) => onToggle(event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey)} /><span>{role.name}</span><span>{businessUnitName}</span></label>;
+function SelectButtons({ onSelect, onDeselect }: { onSelect: () => void; onDeselect: () => void }) {
+    return (
+        <span className="select">
+            <Button size="small" appearance="subtle" title="Checks the rows shown." onClick={onSelect}>
+                Select all
+            </Button>
+            <Button size="small" appearance="subtle" title="Also clears rows the search hides." onClick={onDeselect}>
+                Deselect all
+            </Button>
+        </span>
+    );
 }
 
-function TargetRow({ target, businessUnitName, checked, mode, onToggle }: { target: Target; businessUnitName: string; checked: boolean; mode: TargetType; onToggle: (shiftKey: boolean) => void }) {
-    const detail = mode === "team" ? target.teamType || "Owner" : target.isDisabled ? "Yes" : "";
-    return <label className={`grid-row ${checked ? "is-selected" : ""}`} role="option" aria-selected={checked}><Checkbox aria-label={`Select ${target.name}`} checked={checked} onChange={(event) => onToggle(event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey)} /><span>{target.name}</span><span>{businessUnitName}</span><span>{detail}</span></label>;
+function Lines({ lines }: { lines: string[] }) {
+    return (
+        <ul>
+            {lines.map((line, index) => (
+                <li key={index}>{line}</li>
+            ))}
+        </ul>
+    );
 }
-
-export default App;
