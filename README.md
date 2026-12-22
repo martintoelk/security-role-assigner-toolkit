@@ -1,45 +1,76 @@
 # BU Security Role Assigner
 
-A Power Platform ToolBox (PPTB) tool for safely previewing and assigning Dataverse security roles by business unit. It loads teams, users, roles, business units, and assignments from the active connection; bulk role changes are available for teams.
+A [Power Platform ToolBox](https://www.powerplatformtoolbox.com) tool to assign or remove Dataverse
+security roles on **teams** or **users** in bulk. It is made for **modernized business units**, where a team
+or user can hold roles from any business unit, and also works with classic business units.
 
-## Local development
+- **Left:** security roles with their business unit. **Right:** teams or users.
+- Check rows on both sides, then **Add roles** or **Remove roles**.
+- Before any change, a dialog names the environment, counts the changes and lists them (up to 500).
+- A progress bar with **Cancel**, then the result per change (up to 500 per section).
+- **Select all** checks the rows shown, **Deselect all** clears the list. Search, click-to-sort columns,
+  Shift+click to check a range, light and dark theme.
+- **Inspect in Role Inspector** opens the checked team or user in the
+  [User and Team Role Inspector](https://github.com/martintoelk/user-team-role-inspector-toolkit), if installed.
 
-Prerequisites: Node.js 20 or later, npm, and Power Platform ToolBox.
+## What this tool changes
 
-```powershell
-npm install
-npm run build
-npm run dev-watch
+| Button | Change in Dataverse |
+|---|---|
+| Add roles to team(s) | Links roles to teams (`teamroles_association`) |
+| Add roles to user(s) | Links roles to users (`systemuserroles_association`) |
+| Remove roles from team(s) / user(s) | Removes those links |
+
+Nothing else is written. It never creates, edits or deletes a role, team or user, and loading only reads.
+There is **no undo and no backup**. The confirmation shows what will change, so you can reverse it by hand.
+
+## Business units
+
+The mode is read from the environment and shown above the roles.
+
+- **Modernized:** the exact role you check is assigned, with its business unit.
+- **Classic:** each role is shown once. If Dataverse refuses it, the copy in the target's own business unit is
+  assigned instead, and the result says so. Removing finds the right copy by itself.
+- **Unknown:** the setting could not be read. Every copy is shown, and the classic fallback still applies.
+
+**Remove from all BUs** also removes the copies of the checked role that belong to other business units.
+
+## Good to know
+
+- **Ignore Agent Teams** is on by default. It hides teams whose description contains "power virtual agents".
+- Access teams can't hold security roles, so they are not listed.
+- Disabled users can get a role. The tool warns you before and after.
+- Rows hidden by the search stay checked. The confirmation counts them.
+- If you switch the connection, nothing is written until you click **Load / Refresh** again.
+- Your own privileges apply. If Dataverse refuses a change, its reason is in the result.
+
+## Development
+
+Node.js 20 or later.
+
 ```
-
-In PPTB, enable **Show Debug Menu** in Settings. In **Debug**, choose **Load Local Tool**, select this repository root (the folder containing `package.json`), and reload the tool after each rebuild. Use only a sandbox Dataverse environment while developing and testing later role-management features.
-
-### PPTB 1.2.5 compatibility
-
-PPTB 1.2.5 has a host-side path resolution issue when a scoped npm package is loaded without a version suffix. Until the host fix is released, use **Load Local Tool** for development or specify a published package version explicitly, such as `@martintoelk/bu-security-role-assigner@1.0.2`; use `@1.0.3` after this metadata fix is published.
-
-## Verification
-
-```powershell
-npm run typecheck
+npm install
 npm test
 npm run build
-npm run validate -- --skip-url-checks
+npm run validate
 ```
 
-The GitHub Actions workflow runs the same checks on pushes and pull requests.
+In ToolBox, turn on **Show Debug Menu** in Settings, then use **Debug > Load Local Tool** and pick this folder.
 
-## Account and release gates
+ToolBox 1.2.5 can fail to load a scoped package without a version. If that happens, add the version to the
+package name.
 
-Before the first public release, a maintainer must complete these human-owned steps:
+## Credits
 
-1. Create and verify the npm account for the `@martintoelk` scope, including email verification and two-factor authentication.
-2. Sign in to the PPTB registry/submission service with the publishing account.
-3. Make the one-time initial public release manually with `npm publish --access public` after sandbox validation in PPTB.
-4. Configure GitHub OIDC trusted publishing for subsequent releases; do not add a long-lived npm publishing token to this repository.
+Based on the XrmToolBox plugin
+[BU Matrix Security Role Assigner](https://github.com/martintoelk/Modernized-BU-Security-Role-Assigner)
+by Martin Tölk (MIT).
 
-No credentials, tokens, or external Content Security Policy exceptions belong in this repository.
+## AI Assistance
+
+Parts of this tool were written with AI assistants (OpenAI Codex and Claude). Martin Tölk maintains it and is
+responsible for reviewing and testing it.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/martintoelk/security-role-assigner-toolkit/blob/master/LICENSE)

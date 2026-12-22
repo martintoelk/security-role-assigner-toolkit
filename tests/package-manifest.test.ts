@@ -6,7 +6,7 @@ const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.
 describe("PPTB package manifest", () => {
     it("declares the approved public tool identity", () => {
         expect(manifest.name).toBe("@martintoelk/bu-security-role-assigner");
-        expect(manifest.version).toBe("1.0.3");
+        expect(manifest.version).toBe("1.1.0");
         expect(manifest.main).toBe("index.html");
         expect(manifest.icon).toBe("icons/role-shield.svg");
         expect(manifest.license).toBe("MIT");
