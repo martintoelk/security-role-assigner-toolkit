@@ -14,6 +14,6 @@ describe("PPTB package manifest", () => {
         expect(manifest.readme).toBe("https://raw.githubusercontent.com/martintoelk/security-role-assigner-toolkit/master/README.md");
         expect(manifest.configurations.repository).toBe("https://github.com/martintoelk/security-role-assigner-toolkit");
         expect(manifest.configurations.readmeUrl).toBe("https://raw.githubusercontent.com/martintoelk/security-role-assigner-toolkit/master/README.md");
-        expect(manifest.features).toEqual({ multiConnection: "none", minAPI: "1.2.0" });
+        expect(manifest.features).toEqual({ connections: 1, minAPI: "1.2.0" });
     });
 });

@@ -27,3 +27,6 @@ export const text = (row: Row, column: string): string => (row[column] == null ?
 export const flag = (row: Row, column: string): boolean => row[column] === true || row[column] === 1;
 export const id = (row: Row, column: string): string => text(row, column).toLowerCase();
 export const formatted = (row: Row, column: string): string => text(row, `${column}@OData.Community.Display.V1.FormattedValue`);
+
+/** Readable error text, without the prefix the ToolBox host puts in front of every failure. */
+export const message = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");

@@ -40,7 +40,7 @@ export function confirmation({ action, connection, businessUnitMode, allBusiness
     const disabled = adding ? new Set(plan.operations.filter((operation) => operation.target.isDisabled).map((operation) => operation.target.id)).size : 0;
     if (disabled > 0) notes.push(`Disabled users in this change: ${disabled.toLocaleString()}. They will still get the role(s).`);
     if (hiddenCount > 0) notes.push(`Checked rows hidden by the search: ${hiddenCount.toLocaleString()}. They are included.`);
-    notes.push("There is no undo and no backup.");
+    notes.push('There is no undo button. "Save current roles" writes what these rows hold now to a file first.');
 
     return {
         title: `${adding ? "Assign" : "Remove"} ${checkedRoles.length.toLocaleString()} role(s) ${adding ? "to" : "from"} ${targets.length.toLocaleString()} ${noun}?`,

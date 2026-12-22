@@ -4,8 +4,9 @@ html, body, #root { height: 100%; margin: 0; }
 main { display: flex; flex-direction: column; height: 100%; min-width: 860px; }
 
 .toolbar { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--colorNeutralStroke2); }
-.environment { margin-left: auto; color: var(--colorNeutralForeground3); }
+.environment { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: auto; color: var(--colorNeutralForeground3); }
 .error { margin: 0; padding: 6px 10px; color: var(--colorPaletteRedForeground1); background: var(--colorPaletteRedBackground1); }
+.warning { margin: 0; padding: 6px 10px; color: var(--colorPaletteYellowForeground2); background: var(--colorPaletteYellowBackground1); }
 
 .columns { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) 190px minmax(0, 1fr); min-height: 0; }
 section { display: flex; flex-direction: column; gap: 4px; min-height: 0; padding: 4px 6px 0; }
@@ -20,16 +21,18 @@ section { display: flex; flex-direction: column; gap: 4px; min-height: 0; paddin
 .actions .add:not(:disabled) { border-left: 4px solid var(--colorPaletteGreenBorderActive); }
 .actions .remove:not(:disabled) { border-left: 4px solid var(--colorPaletteRedBorderActive); }
 
-.list { display: flex; flex: 1; flex-direction: column; min-height: 0; border: 1px solid var(--colorNeutralStroke1); background: var(--colorNeutralBackground1); }
+.list { flex: 1; min-height: 0; overflow-y: scroll; border: 1px solid var(--colorNeutralStroke1); background: var(--colorNeutralBackground1); }
 .list-header, .list-row { display: grid; align-items: center; gap: 6px; padding: 0 6px; }
 .list-header { position: sticky; z-index: 1; top: 0; border-bottom: 1px solid var(--colorNeutralStroke1); background: var(--colorNeutralBackground3); }
 .list-header button { overflow: hidden; padding: 5px 0; border: 0; color: inherit; font: inherit; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; background: none; cursor: pointer; }
-.list-body { flex: 1; min-height: 0; overflow-y: scroll; }
+.rows { position: relative; outline: none; }
+.rows:focus-visible .active { outline: 2px solid var(--colorStrokeFocus2); outline-offset: -2px; }
+.empty { margin: 0; padding: 16px; color: var(--colorNeutralForeground3); text-align: center; }
 .list-row { position: absolute; right: 0; left: 0; border-bottom: 1px solid var(--colorNeutralStroke3); cursor: pointer; }
 .list-row:hover { background: var(--colorNeutralBackground1Hover); }
 .list-row.checked { background: var(--colorBrandBackground2); }
 .list-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.list-row input { width: 15px; height: 15px; margin: 0; accent-color: var(--colorBrandBackground); }
+.list-row input { pointer-events: none; width: 15px; height: 15px; margin: 0; accent-color: var(--colorBrandBackground); }
 
 footer { padding: 6px 8px; border-top: 1px solid var(--colorNeutralStroke2); white-space: pre-wrap; }
 .busy { position: fixed; z-index: 10; inset: 0; display: grid; place-items: center; background: var(--colorBackgroundOverlay); }
@@ -40,3 +43,7 @@ footer { padding: 6px 8px; border-top: 1px solid var(--colorNeutralStroke2); whi
 .details { max-height: 60vh; overflow: auto; }
 .details ul { margin: 4px 0 12px; padding-left: 20px; overflow-wrap: anywhere; }
 .details p { margin: 0 0 8px; }
+.details .target { padding: 8px 10px; border-left: 4px solid var(--colorBrandStroke1); overflow-wrap: anywhere; background: var(--colorNeutralBackground3); }
+.details .target.production { border-color: var(--colorPaletteRedBorderActive); background: var(--colorPaletteRedBackground1); }
+.fui-Button.danger:not(:disabled) { background: var(--colorPaletteRedBackground3); }
+.fui-DialogActions .first { margin-right: auto; }

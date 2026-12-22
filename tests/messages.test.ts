@@ -29,7 +29,7 @@ describe("confirmation", () => {
                 "This connection is marked as Production.",
                 "Disabled users in this change: 1. They will still get the role(s).",
                 "Checked rows hidden by the search: 1. They are included.",
-                "There is no undo and no backup.",
+                'There is no undo button. "Save current roles" writes what these rows hold now to a file first.',
             ],
             changes: ["Anna Adler + Salesperson (Contoso)"],
         });

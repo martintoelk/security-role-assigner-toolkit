@@ -22,7 +22,8 @@ or user can hold roles from any business unit, and also works with classic busin
 | Remove roles from team(s) / user(s) | Removes those links |
 
 Nothing else is written. It never creates, edits or deletes a role, team or user, and loading only reads.
-There is **no undo and no backup**. The confirmation shows what will change, so you can reverse it by hand.
+There is **no undo button**. **Save current roles** in the confirmation writes the present roles of the checked
+teams or users to a JSON file first.
 
 ## Business units
 
@@ -35,6 +36,11 @@ The mode is read from the environment and shown above the roles.
 
 **Remove from all BUs** also removes the copies of the checked role that belong to other business units.
 
+## How it differs from similar tools
+
+Security Roles Explorer also assigns roles to teams, using the copy from the team's own business unit. This tool
+assigns the exact copy you pick, from any business unit, to many teams or users at once.
+
 ## Good to know
 
 - **Ignore Agent Teams** is on by default. It hides teams whose description contains "power virtual agents".
@@ -44,9 +50,14 @@ The mode is read from the environment and shown above the roles.
 - If you switch the connection, nothing is written until you click **Load / Refresh** again.
 - Your own privileges apply. If Dataverse refuses a change, its reason is in the result.
 
+## Install
+
+In ToolBox, open the marketplace, search for **BU Security Role Assigner** and install it. Connect it to an
+environment and click **Load / Refresh**.
+
 ## Development
 
-Node.js 20 or later.
+Node.js 22.12 or later.
 
 ```
 npm install
@@ -68,8 +79,7 @@ by Martin Tölk (MIT).
 
 ## AI Assistance
 
-Parts of this tool were written with AI assistants (OpenAI Codex and Claude). Martin Tölk maintains it and is
-responsible for reviewing and testing it.
+A large part of this tool was written with AI assistants (OpenAI Codex and Claude Code).
 
 ## License
 
