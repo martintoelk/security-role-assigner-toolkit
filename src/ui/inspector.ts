@@ -1,7 +1,7 @@
 import type { Target } from "../domain/types";
 
 export const INSPECTOR = "@martintoelk/user-team-role-inspector";
-const INSPECTOR_NAME = "User and Team Role Inspector";
+const INSPECTOR_NAME = "Modernized BU Security Role Inspector";
 
 /** Opens a team or user in the Role Inspector. Only settles when the Inspector is closed, so don't block on it. */
 export async function openInInspector(target: Target): Promise<void> {

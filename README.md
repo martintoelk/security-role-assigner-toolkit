@@ -1,4 +1,4 @@
-# BU Security Role Assigner
+# Modernized BU Security Role Assigner
 
 A [Power Platform ToolBox](https://www.powerplatformtoolbox.com) tool to assign or remove Dataverse
 security roles on **teams** or **users** in bulk. It is made for **modernized business units**, where a team
@@ -11,7 +11,7 @@ or user can hold roles from any business unit, and also works with classic busin
 - **Select all** checks the rows shown, **Deselect all** clears the list. Search, click-to-sort columns,
   Shift+click to check a range, light and dark theme.
 - **Inspect in Role Inspector** opens the checked team or user in the
-  [User and Team Role Inspector](https://github.com/martintoelk/user-team-role-inspector-toolkit), if installed.
+  [Modernized BU Security Role Inspector](https://github.com/martintoelk/user-team-role-inspector-toolkit), if installed.
 
 ## What this tool changes
 
@@ -54,7 +54,7 @@ assigns the exact copy you pick, from any business unit, to many teams or users 
 
 ## Install
 
-In ToolBox, open the marketplace, search for **BU Security Role Assigner** and install it. Connect it to an
+In ToolBox, open the marketplace, search for **Modernized BU Security Role Assigner** and install it. Connect it to an
 environment and click **Load / Refresh**.
 
 ## Development
@@ -76,7 +76,7 @@ package name.
 ## Credits
 
 Based on the XrmToolBox plugin
-[BU Matrix Security Role Assigner](https://github.com/martintoelk/Modernized-BU-Security-Role-Assigner)
+[Modernized BU Security Role Assigner](https://github.com/martintoelk/Modernized-BU-Security-Role-Assigner)
 by Martin Tölk (MIT).
 
 ## AI Assistance
