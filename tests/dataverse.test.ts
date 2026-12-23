@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applyOperations, loadBusinessUnitMode, loadHeldRoles, loadRoleData } from "../src/data/dataverse";
 import type { Operation } from "../src/domain/plan";
 import type { SecurityRole, Target } from "../src/domain/types";
@@ -10,6 +10,7 @@ const role: SecurityRole = { id: guid(10), rootRoleId: guid(10), name: "Salesper
 const copy: SecurityRole = { ...role, id: guid(11), businessUnitId: guid(90), businessUnitName: "Sales" };
 const add = (target: Target): Operation => ({ action: "add", target, role });
 const checkBeforeWrite = async () => undefined;
+const isValid = () => true;
 
 describe("loadRoleData", () => {
     it("follows every next-page link beyond 5,000 rows", async () => {
@@ -76,7 +77,7 @@ describe("applyOperations", () => {
     it("uses the right relationship for teams and users", async () => {
         const host = new FakeHost().install();
         const onProgress = vi.fn();
-        const log = await applyOperations([add(team), add(user), { action: "remove", target: user, role }], { checkBeforeWrite, onProgress });
+        const log = await applyOperations([add(team), add(user), { action: "remove", target: user, role }], { checkBeforeWrite, isValid, onProgress });
 
         expect(host.writes).toEqual([
             ["associate", "team", team.id, "teamroles_association", "role", role.id],
@@ -91,7 +92,7 @@ describe("applyOperations", () => {
         const host = new FakeHost().install();
         const tried: string[] = [];
         host.refuse = (target, id) => (tried.push(id), target === team.id ? "Error invoking remote method 'associate': Error: Not allowed." : undefined);
-        const { results } = await applyOperations([{ ...add(team), ownCopy: copy }, add(user)], { checkBeforeWrite });
+        const { results } = await applyOperations([{ ...add(team), ownCopy: copy }, add(user)], { checkBeforeWrite, isValid });
         expect(results.map((result) => result.error)).toEqual(["Not allowed.", undefined]);
         expect(tried).toEqual([role.id, role.id]);
     });
@@ -99,12 +100,41 @@ describe("applyOperations", () => {
     it("stops on cancel and on a changed connection, and keeps the results so far", async () => {
         const host = new FakeHost().install();
         const controller = new AbortController();
-        const cancelled = await applyOperations([add(team), add(user)], { checkBeforeWrite, signal: controller.signal, onProgress: () => controller.abort() });
+        const cancelled = await applyOperations([add(team), add(user)], { checkBeforeWrite, isValid, signal: controller.signal, onProgress: () => controller.abort() });
         expect(cancelled).toMatchObject({ stopped: "Cancelled.", results: [{ operation: { target: team } }] });
 
         const check = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error("The connection has changed."));
-        const changed = await applyOperations([add(team), add(user)], { checkBeforeWrite: check });
+        const changed = await applyOperations([add(team), add(user)], { checkBeforeWrite: check, isValid });
         expect(changed).toMatchObject({ stopped: "The connection has changed.", results: [{ operation: { target: team } }] });
         expect(host.writes).toHaveLength(2);
+    });
+});
+
+describe("when an answer gets lost or the connection is switched during a write", () => {
+    let host: FakeHost;
+    beforeEach(() => void (host = new FakeHost().install()));
+    const refusing = (after: () => void) => {
+        const real = window.dataverseAPI.associate;
+        window.dataverseAPI.associate = (async (...args: Parameters<typeof real>) => { await real(...args); after(); throw new Error("Timed out."); }) as typeof real;
+    };
+
+    it("counts a change that was saved after all", async () => {
+        refusing(() => host.sets.teamrolescollection.push({ teamid: team.id, roleid: role.id }));
+        const { results } = await applyOperations([add(team)], { checkBeforeWrite, isValid });
+        expect(results[0].error).toBeUndefined();
+    });
+
+    it("says so if nobody can tell", async () => {
+        refusing(() => host.denied.push("teamrolescollection"));
+        const { results } = await applyOperations([add(team)], { checkBeforeWrite, isValid });
+        expect(results[0].error).toBe("Timed out. It is not known whether this change was saved.");
+    });
+
+    it("stops after a write that may have reached the other environment", async () => {
+        const { results, stopped } = await applyOperations([add(team), add(user)], { checkBeforeWrite, isValid: () => host.writes.length === 0 });
+        expect(host.writes).toHaveLength(1);
+        expect(results).toHaveLength(1);
+        expect(results[0].error).toContain("other environment");
+        expect(stopped).toContain("both environments");
     });
 });

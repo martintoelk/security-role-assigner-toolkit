@@ -7,7 +7,8 @@ import { onePerRole, type BusinessUnitMode, type ChangeAction, type HeldRoles, t
 import { openInInspector } from "./ui/inspector";
 import { confirmation, nothingToChange, summarize, type Confirmation, type Summary } from "./ui/messages";
 import { SelectionList, type Column } from "./ui/SelectionList";
-import { activeConnection, isSame, useConnectionChanged, useTheme, type Connection } from "./ui/useHost";
+import type { JobKind } from "./domain/session";
+import { activeConnection, CHANGED, useSession, useTheme, type Connection, type Job } from "./ui/useHost";
 
 interface Data extends RoleData {
     connection: Connection;
@@ -81,9 +82,9 @@ export default function App() {
     const [backup, setBackup] = useState("");
     const cancel = useRef<AbortController>();
     const main = useRef<HTMLElement>(null);
-    const running = useRef(false);
     const actionButton = useRef<HTMLButtonElement | null>(null);
-    const connectionChanged = useConnectionChanged(data?.connection);
+    const session = useSession(data?.connection);
+    const connectionChanged = session.phase === "stale";
 
     const isClassic = data?.businessUnitMode === "classic";
     const roles = useMemo(() => (data ? (isClassic ? onePerRole(data.roles) : data.roles) : []), [data, isClassic]);
@@ -99,33 +100,31 @@ export default function App() {
         if (main.current) main.current.inert = Boolean(busy);
     }, [busy]);
 
-    const run = async (label: string, title: string, work: () => Promise<void>) => {
-        if (running.current) return;
-        running.current = true;
+    /** Runs one job of the session machine. What the job read may only be used after job.verify. */
+    const run = async (kind: JobKind, label: string, title: string, work: (job: Job) => Promise<void>) => {
+        const job = session.start(kind);
+        if (!job) return connectionChanged ? setError(CHANGED) : undefined;
         setBusy(label);
         setError("");
+        let done = false;
         try {
-            await work();
+            await work(job);
+            done = true;
         } catch (cause) {
             setError(`${title}: ${message(cause)}`);
         } finally {
-            running.current = false;
+            job.end(done);
             setBusy("");
             setProgress(undefined);
             setCanCancel(false);
         }
     };
 
-    /** Rows from one environment must never be applied to another. */
-    const sameConnection = async (expected = data?.connection) => {
-        if (!expected || !isSame(await activeConnection(), expected)) throw new Error("The connection has changed. Click Load / Refresh first.");
-    };
-
     const load = () =>
-        run("Loading teams, users and security roles...", "Load failed", async () => {
+        run("load", "Loading teams, users and security roles...", "Load failed", async (job) => {
             const connection = await activeConnection();
             const loaded = await loadRoleData(setBusy);
-            await sameConnection(connection);
+            await job.verify(connection);
             setData({ ...loaded, connection });
             setCheckedRoleIds(NONE);
             setCheckedTargetIds(NONE);
@@ -137,15 +136,15 @@ export default function App() {
         actionButton.current = button;
         setBackup("");
         if (checkedTargets.length === 0 || checkedRoles.length === 0) return setError(`Check at least one ${type} and one role.`);
-        void run("Reading current roles...", "Could not prepare the change", async () => {
+        void run("read", "Reading current roles...", "Could not prepare the change", async (job) => {
             const controller = new AbortController();
             cancel.current = controller;
             setCanCancel(true);
-            await sameConnection();
+            await job.verify(data.connection);
             const onProgress = (done: number) => setBusy(`Reading current roles... ${done.toLocaleString()} of ${checkedTargets.length.toLocaleString()} ${type}s`);
             const held = await loadHeldRoles(type, checkedTargets.map((target) => target.id), onProgress, controller.signal);
             if (controller.signal.aborted) return closeDialog();
-            await sameConnection();
+            await job.verify(data.connection);
             const { businessUnitMode, connection, roles: allRoles } = data;
             const plan = planChanges({ action, allBusinessUnits, targets: checkedTargets, checkedRoles, allRoles, held, businessUnitMode });
             if (plan.operations.length === 0) return setError(nothingToChange(plan, action, type));
@@ -157,13 +156,14 @@ export default function App() {
 
     const apply = ({ action, plan: { operations } }: Pending) => {
         setPending(undefined);
-        void run("Changing roles...", "Operation failed", async () => {
+        void run("write", "Changing roles...", "Operation failed", async (job) => {
             const controller = new AbortController();
             cancel.current = controller;
             const start = { completed: 0, total: operations.length, startedAt: Date.now() };
             setProgress(start);
             const log = await applyOperations(operations, {
-                checkBeforeWrite: sameConnection,
+                checkBeforeWrite: () => job.verify(data?.connection),
+                isValid: job.isValid,
                 onProgress: (completed) => setProgress((current) => ({ ...start, completed, stopping: current?.stopping })),
                 signal: controller.signal,
             });
@@ -180,7 +180,7 @@ export default function App() {
 
     /** The roles the checked rows hold right now, as read for this confirmation. */
     const saveBackup = ({ held }: Pending) =>
-        void run("Saving...", "Could not save the current roles", async () => {
+        void run("read", "Saving...", "Could not save the current roles", async () => {
             const roleById = new Map(data?.roles.map((role) => [role.id, role]));
             const rows = checkedTargets.map((target) => ({
                 type: target.type,

@@ -1,0 +1,47 @@
+/**
+ * Which connection the rows belong to, and what is running. A plain state machine, so that every
+ * order of events can be tested (tests/session.test.ts):
+ *
+ *   empty --load ends well--> ready --connection switched--> stale --load ends well--> ready
+ *
+ * - load, read and write exclude each other. Only a load may start while the rows are missing or stale.
+ * - detail reads one record. Any newer job replaces it, and its late answer is dropped.
+ * - A switch makes the running job invalid. It still has to end, but nothing it brings may be shown
+ *   and it may not write again. Switching back does not make it valid again: by then it may have read
+ *   from both environments.
+ */
+export type Phase = "empty" | "ready" | "stale";
+export type JobKind = "load" | "read" | "write" | "detail";
+
+export interface Session {
+    readonly phase: Phase;
+    /** Number of the newest job. */
+    readonly ticket: number;
+    readonly job?: { readonly kind: JobKind; readonly valid: boolean };
+}
+
+export type SessionEvent =
+    | { type: "start"; kind: JobKind }
+    | { type: "switched" }
+    /** done: the job brought everything it was meant to. */
+    | { type: "end"; ticket: number; done: boolean };
+
+export const EMPTY: Session = { phase: "empty", ticket: 0 };
+
+export const mayStart = ({ phase, job }: Session, kind: JobKind): boolean => (!job || job.kind === "detail") && (kind === "load" || phase === "ready");
+
+/** Whether this job may still write, or show what it read. */
+export const isValid = ({ job, ticket }: Session, asking: number): boolean => Boolean(job?.valid) && asking === ticket;
+
+export function step(session: Session, event: SessionEvent): Session {
+    const { phase, ticket, job } = session;
+    switch (event.type) {
+        case "start":
+            return mayStart(session, event.kind) ? { phase, ticket: ticket + 1, job: { kind: event.kind, valid: true } } : session;
+        case "switched":
+            return { phase: phase === "empty" ? "empty" : "stale", ticket, job: job && { ...job, valid: false } };
+        case "end":
+            if (!job || event.ticket !== ticket) return session;
+            return { phase: job.kind === "load" && event.done && job.valid ? "ready" : phase, ticket };
+    }
+}

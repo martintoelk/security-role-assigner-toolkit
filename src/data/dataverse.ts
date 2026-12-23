@@ -89,12 +89,14 @@ export interface ChangeLog {
 interface ApplyOptions {
     /** Throws when it is no longer safe to write, such as after a connection change. */
     checkBeforeWrite: () => Promise<void>;
+    /** Asked after every write: false if the connection was switched while the write was on its way. */
+    isValid: () => boolean;
     onProgress?: (completed: number) => void;
     signal?: AbortSignal;
 }
 
 /** Applies planned changes one at a time, so each has its own result. One failure doesn't stop the rest. */
-export async function applyOperations(operations: Operation[], { checkBeforeWrite, onProgress, signal }: ApplyOptions): Promise<ChangeLog> {
+export async function applyOperations(operations: Operation[], { checkBeforeWrite, isValid, onProgress, signal }: ApplyOptions): Promise<ChangeLog> {
     const results: ChangeResult[] = [];
     for (const operation of operations) {
         if (signal?.aborted) return { results, stopped: "Cancelled." };
@@ -103,10 +105,25 @@ export async function applyOperations(operations: Operation[], { checkBeforeWrit
         } catch (cause) {
             return { results, stopped: message(cause) };
         }
-        results.push({ operation, error: await write(operation).then(() => undefined, message) });
+        const failure = await write(operation).then(() => undefined, message);
+        // The host picks the connection when it handles a request, so a switch at that very moment can
+        // send the write to the other environment. That can't be prevented from here, only noticed.
+        if (!isValid()) {
+            const { target, role } = operation;
+            results.push({ operation, error: "The connection was switched while this was being sent. It may have reached the other environment." });
+            return { results, stopped: `Stopped, because the connection was switched. Please check ${target.name} and the role ${role.name} in both environments.` };
+        }
+        results.push({ operation, error: failure && (await outcome(operation, failure)) });
         onProgress?.(results.length);
     }
     return { results };
+}
+
+/** The answer can get lost after Dataverse has saved the change. So look before calling it an error. */
+async function outcome({ action, target, role }: Operation, failure: string): Promise<string | undefined> {
+    const held = await loadHeldRoles(target.type, [target.id]).catch(() => undefined);
+    if (!held) return `${failure} It is not known whether this change was saved.`;
+    return held.get(target.id)?.has(role.id) === (action === "add") ? undefined : failure;
 }
 
 function write({ action, target, role }: Operation): Promise<void> {
