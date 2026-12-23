@@ -105,24 +105,33 @@ export async function applyOperations(operations: Operation[], { checkBeforeWrit
         } catch (cause) {
             return { results, stopped: message(cause) };
         }
+        const { target, role } = operation;
+        const stopped = `Stopped, because the connection was switched. Please check ${target.name} and the role ${role.name} in both environments.`;
         const failure = await write(operation).then(() => undefined, message);
         // The host picks the connection when it handles a request, so a switch at that very moment can
         // send the write to the other environment. That can't be prevented from here, only noticed.
         if (!isValid()) {
-            const { target, role } = operation;
             results.push({ operation, error: "The connection was switched while this was being sent. It may have reached the other environment." });
-            return { results, stopped: `Stopped, because the connection was switched. Please check ${target.name} and the role ${role.name} in both environments.` };
+            return { results, stopped };
         }
-        results.push({ operation, error: failure && (await outcome(operation, failure)) });
+        const error = failure && (await outcome(operation, failure));
+        if (failure && !isValid()) {
+            // The look came too late and may have seen the other environment, so it says nothing.
+            results.push({ operation, error: failure + UNKNOWN_OUTCOME });
+            return { results, stopped };
+        }
+        results.push({ operation, error });
         onProgress?.(results.length);
     }
     return { results };
 }
 
+const UNKNOWN_OUTCOME = " It is not known whether this change was saved.";
+
 /** The answer can get lost after Dataverse has saved the change. So look before calling it an error. */
 async function outcome({ action, target, role }: Operation, failure: string): Promise<string | undefined> {
     const held = await loadHeldRoles(target.type, [target.id]).catch(() => undefined);
-    if (!held) return `${failure} It is not known whether this change was saved.`;
+    if (!held) return failure + UNKNOWN_OUTCOME;
     return held.get(target.id)?.has(role.id) === (action === "add") ? undefined : failure;
 }
 

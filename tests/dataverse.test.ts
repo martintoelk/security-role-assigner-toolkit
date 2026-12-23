@@ -137,4 +137,15 @@ describe("when an answer gets lost or the connection is switched during a write"
         expect(results[0].error).toContain("other environment");
         expect(stopped).toContain("both environments");
     });
+
+    it.each(["add", "remove"] as const)("draws no conclusion from the other environment when it can't %s", async (action) => {
+        // In the first environment the team has the role: added after all, or not removed. In the other one it hasn't.
+        let valid = true;
+        window.dataverseAPI.associate = window.dataverseAPI.disassociate = async () => Promise.reject(new Error("Timed out."));
+        const { queryData } = window.dataverseAPI;
+        window.dataverseAPI.queryData = (async (path: string) => ((valid = false), queryData(path))) as typeof queryData;
+        const { results, stopped } = await applyOperations([{ action, target: team, role }], { checkBeforeWrite, isValid: () => valid });
+        expect(results.map((result) => result.error)).toEqual(["Timed out. It is not known whether this change was saved."]);
+        expect(stopped).toContain("both environments");
+    });
 });

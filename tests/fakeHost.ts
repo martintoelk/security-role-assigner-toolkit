@@ -17,13 +17,16 @@ export class FakeHost {
     /** Return a message to refuse a write. Gets the target id and the role id. */
     refuse: (target: string, role: string) => string | undefined = () => undefined;
 
+    private readonly write = (verb: string) => async (...args: unknown[]) => {
+        const refused = this.refuse(String(args[1]), String(args.at(-1)));
+        if (refused) throw new Error(refused);
+        this.writes.push([verb, ...args]);
+    };
+
+    readonly api = { queryData: async (path: string) => this.query(path), associate: this.write("associate"), disassociate: this.write("disassociate") };
+
     install(toolbox: Row = {}) {
-        const write = (verb: string) => async (...args: unknown[]) => {
-            const refused = this.refuse(String(args[1]), String(args.at(-1)));
-            if (refused) throw new Error(refused);
-            this.writes.push([verb, ...args]);
-        };
-        Object.assign(globalThis, { window: { toolboxAPI: toolbox, dataverseAPI: { queryData: async (path: string) => this.query(path), associate: write("associate"), disassociate: write("disassociate") } } });
+        Object.assign(globalThis, { window: { toolboxAPI: toolbox, dataverseAPI: { ...this.api } } });
         return this;
     }
 

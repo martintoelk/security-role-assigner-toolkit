@@ -8,7 +8,7 @@ import { openInInspector } from "./ui/inspector";
 import { confirmation, nothingToChange, summarize, type Confirmation, type Summary } from "./ui/messages";
 import { SelectionList, type Column } from "./ui/SelectionList";
 import type { JobKind } from "./domain/session";
-import { activeConnection, CHANGED, useSession, useTheme, type Connection, type Job } from "./ui/useHost";
+import { CHANGED, useSession, useTheme, WAITING, type Connection, type Job } from "./ui/useHost";
 
 interface Data extends RoleData {
     connection: Connection;
@@ -83,7 +83,7 @@ export default function App() {
     const cancel = useRef<AbortController>();
     const main = useRef<HTMLElement>(null);
     const actionButton = useRef<HTMLButtonElement | null>(null);
-    const session = useSession(data?.connection);
+    const session = useSession();
     const connectionChanged = session.phase === "stale";
 
     const isClassic = data?.businessUnitMode === "classic";
@@ -101,14 +101,19 @@ export default function App() {
     }, [busy]);
 
     /** Runs one job of the session machine. What the job read may only be used after job.verify. */
-    const run = async (kind: JobKind, label: string, title: string, work: (job: Job) => Promise<void>) => {
+    const run = async (kind: JobKind, label: string, title: string, work: (job: Job, progress: (text: string) => void) => Promise<void>) => {
         const job = session.start(kind);
         if (!job) return connectionChanged ? setError(CHANGED) : undefined;
         setBusy(label);
         setError("");
         let done = false;
         try {
-            await work(job);
+            await job.until(
+                work(job, (text) => {
+                    job.check(); // Also ends the paging of a job that a switch has ended.
+                    setBusy(text);
+                }),
+            );
             done = true;
         } catch (cause) {
             setError(`${title}: ${message(cause)}`);
@@ -121,10 +126,10 @@ export default function App() {
     };
 
     const load = () =>
-        run("load", "Loading teams, users and security roles...", "Load failed", async (job) => {
-            const connection = await activeConnection();
-            const loaded = await loadRoleData(setBusy);
-            await job.verify(connection);
+        run("load", "Loading teams, users and security roles...", "Load failed", async (job, progress) => {
+            const connection = await job.connect();
+            const loaded = await loadRoleData(progress);
+            await job.verify();
             setData({ ...loaded, connection });
             setCheckedRoleIds(NONE);
             setCheckedTargetIds(NONE);
@@ -136,15 +141,16 @@ export default function App() {
         actionButton.current = button;
         setBackup("");
         if (checkedTargets.length === 0 || checkedRoles.length === 0) return setError(`Check at least one ${type} and one role.`);
-        void run("read", "Reading current roles...", "Could not prepare the change", async (job) => {
+        void run("read", "Reading current roles...", "Could not prepare the change", async (job, progress) => {
             const controller = new AbortController();
             cancel.current = controller;
             setCanCancel(true);
-            await job.verify(data.connection);
-            const onProgress = (done: number) => setBusy(`Reading current roles... ${done.toLocaleString()} of ${checkedTargets.length.toLocaleString()} ${type}s`);
+            await job.verify();
+            const onProgress = (done: number) => progress(`Reading current roles... ${done.toLocaleString()} of ${checkedTargets.length.toLocaleString()} ${type}s`);
             const held = await loadHeldRoles(type, checkedTargets.map((target) => target.id), onProgress, controller.signal);
+            job.check();
             if (controller.signal.aborted) return closeDialog();
-            await job.verify(data.connection);
+            await job.verify();
             const { businessUnitMode, connection, roles: allRoles } = data;
             const plan = planChanges({ action, allBusinessUnits, targets: checkedTargets, checkedRoles, allRoles, held, businessUnitMode });
             if (plan.operations.length === 0) return setError(nothingToChange(plan, action, type));
@@ -162,7 +168,7 @@ export default function App() {
             const start = { completed: 0, total: operations.length, startedAt: Date.now() };
             setProgress(start);
             const log = await applyOperations(operations, {
-                checkBeforeWrite: () => job.verify(data?.connection),
+                checkBeforeWrite: job.verify,
                 isValid: job.isValid,
                 onProgress: (completed) => setProgress((current) => ({ ...start, completed, stopping: current?.stopping })),
                 signal: controller.signal,
@@ -180,7 +186,7 @@ export default function App() {
 
     /** The roles the checked rows hold right now, as read for this confirmation. */
     const saveBackup = ({ held }: Pending) =>
-        void run("read", "Saving...", "Could not save the current roles", async () => {
+        void run("read", "Saving...", "Could not save the current roles", async (job) => {
             const roleById = new Map(data?.roles.map((role) => [role.id, role]));
             const rows = checkedTargets.map((target) => ({
                 type: target.type,
@@ -189,6 +195,7 @@ export default function App() {
                 roles: [...(held.get(target.id) ?? [])].map((id) => ({ id, name: roleById.get(id)?.name, businessUnit: roleById.get(id)?.businessUnitName })),
             }));
             const path = await window.toolboxAPI.fileSystem.saveFile(`${data?.connection.name ?? "environment"} ${type} roles.json`.replace(/[\\/:*?"<>|]/g, "_"), JSON.stringify({ environment: data?.connection.name, url: data?.connection.url, savedAt: new Date().toISOString(), rows }, null, 2));
+            job.check();
             setBackup(path ? `Saved to ${path}` : "");
         });
 
@@ -284,6 +291,7 @@ export default function App() {
                     {progress ? (
                         <div className="progress">
                             <strong>Changing roles</strong>
+                            {session.isWaitingForWrite && <p>{WAITING}</p>}
                             <ProgressBar value={progress.completed} max={progress.total} />
                             <p>
                                 {progress.completed} of {progress.total}
