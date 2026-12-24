@@ -99,9 +99,8 @@ export function useSession() {
     const [session, show] = useState<Session>(EMPTY);
     /** Connection of the rows on screen. */
     const rows = useRef<Connection>();
+    /** The newest job. A load has no connection until it has asked. */
     const running = useRef<{ connection?: Connection; release: (cause: Error) => void }>();
-    /** Connection of what counts right now: the running job, or else the rows. A load has none until it has asked. */
-    const connectionInUse = () => (current.current.job ? running.current?.connection : rows.current);
 
     const send = (event: SessionEvent) => {
         const { job } = current.current;
@@ -111,12 +110,15 @@ export function useSession() {
 
     useToolBoxEvent((payload) => {
         if (isSwitch(payload)) return send({ type: "switched" });
-        const seen = connectionInUse();
-        if (!seen || !payload.event.startsWith("connection:")) return;
+        if (!payload.event.startsWith("connection:")) return;
         // Not about this tool for sure, so look: the connection can have been edited or deleted.
         const compare = (connection?: Connection) => {
-            // By now a newer load can have moved on to another connection.
-            if (connectionInUse() === seen && !(connection && isSame(connection, seen))) send({ type: "switched" });
+            // With what is there now, not when the event came: a load can have started, ended or been cancelled since.
+            const { job } = current.current;
+            const isOther = (used?: Connection) => Boolean(used && !(connection && isSame(connection, used)));
+            if (job && isOther(running.current?.connection)) send({ type: "switched" });
+            // The load itself may go on. It asks for its connection anyway.
+            else if (isOther(rows.current)) send({ type: job?.kind === "load" ? "outdated" : "switched" });
         };
         void activeConnection().then(compare, () => compare());
     });
