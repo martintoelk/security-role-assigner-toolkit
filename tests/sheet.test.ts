@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NOTHING, step, type Sheet, type SheetEvent, type SheetRules } from "../src/domain/sheet";
+import type { Result } from "../src/ui/Result";
 import { ON, rebase, type Rows } from "../src/ui/rules";
 
 // Same file in the Role Assigner and the Role Manager.
@@ -31,14 +32,20 @@ const ALL_DATA: Data[] = [
     { environment: "1", roles: "a", gone: "b" },
     { environment: "1", roles: "", gone: "x" },
 ];
+/** A result remembers the environment in which it came. Without one, it was switched during the run. */
+const resultOf = ({ data }: State, isOpen: boolean) => ({ isOpen, when: data?.environment ?? "" }) as Result;
 const eventsFor = (state: State): Event[] => [
     ...ALL_DATA.flatMap((data): Event[] => [{ type: "loaded", data }, { type: "read", data }]),
     ...["", "a", "b", "ab"].map((roles): Event => ({ type: "edited", draft: rows(roles) })),
     { type: "asked", question: { data: state.data, draft: state.draft } },
     { type: "closed" },
+    { type: "started" },
+    ...[true, false].map((isOpen): Event => ({ type: "finished", result: resultOf(state, isOpen) })),
+    { type: "resultOpened" },
+    { type: "resultClosed" },
     { type: "switched" },
 ];
-const keyOf = (state: State) => JSON.stringify([state.data, text(state.draft), Boolean(state.question)]);
+const keyOf = (state: State) => JSON.stringify([state.data, text(state.draft), Boolean(state.question), state.result, Boolean(state.isResultOld)]);
 
 /** Every state that can be reached, and every step between them. */
 function explore() {
@@ -94,9 +101,28 @@ describe("the sheet, in every order of events", () => {
     it("ignores what comes too late, and drops everything after a switch", () => {
         for (const { from, event, to } of steps) {
             if (event.type === "read" && from.data?.environment !== event.data.environment) expect(to).toBe(from);
-            if (event.type === "switched") expect(to).toEqual(NOTHING);
+            if (event.type === "switched") expect([to.data, to.draft.size, to.question]).toEqual([undefined, 0, undefined]);
             // Behind an open question nothing can be edited.
             if (event.type === "edited" && from.question) expect(to).toBe(from);
         }
+    });
+
+    it("takes an open result away only when the user closes it, or starts the next run", () => {
+        for (const { from, event, to } of steps) if (from.result?.isOpen && !["resultClosed", "started", "finished"].includes(event.type)) expect(to.result).toEqual(from.result);
+    });
+
+    it("keeps a line only about the last run in the environment on screen, and only until the next load", () => {
+        for (const { from, event, to } of steps) {
+            if (!to.result || to.result.isOpen) continue;
+            expect([to.isResultOld, to.result.when]).toEqual([false, to.data?.environment]);
+            expect(event.type).not.toBe("loaded");
+            if (from.result && event.type !== "finished") expect(from.isResultOld).toBe(false);
+        }
+        expect(states.some(({ result }) => result && !result.isOpen)).toBe(true);
+        expect(states.some(({ result, isResultOld }) => result?.isOpen && isResultOld)).toBe(true);
+    });
+
+    it("always shows a result that comes after a switch", () => {
+        for (const { from, event, to } of steps) if (event.type === "finished" && !from.data) expect(to.result?.isOpen).toBe(true);
     });
 });

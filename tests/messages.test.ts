@@ -24,7 +24,7 @@ describe("question", () => {
 
     it("counts who can lose access, or names them if the members are not known", () => {
         const take = [team, user].map((target): Operation => ({ action: "remove", target, role }));
-        expect(ask(take, {}, "modernized", new Map([["t", 8]])).text).toBe("9 people can lose access. There is no undo.");
+        expect(ask(take, {}, "modernized", new Map([["t", 8]])).text).toBe("Up to 9 people can lose access. There is no undo.");
         expect(ask(take)).toMatchObject({ title: "Take Salesperson from Sales and Anna Adler?", text: "Sales and Anna Adler can lose access. There is no undo." });
     });
 

@@ -1,11 +1,12 @@
 import type { Words } from "./Mirror";
-import { heads, listed, ON, people, plural, rowOf, tally, type Item, type Row, type Rows, type Rules } from "./rules";
+import { few, heads, listed, ON, people, plural, rowOf, tally, type Item, type Row, type Rows, type Rules } from "./rules";
 
 // What a tick means in each add-on, and how it is said. Same file in every web tool: change it in the design, not here.
 
 const NAMES = { countsOnly: true };
 const had = (facts: readonly { on: number; item: Item }[]) => tally(facts.filter((fact) => fact.on).map((fact) => fact.item), NAMES);
-const unique = (items: Item[]) => [...new Set(items)];
+/** Names keep their first letter. */
+const unique = <T,>(items: T[]) => [...new Set(items)];
 
 /* ---- Role Assigner: security roles for teams and users ---- */
 export const assignerWords: Words = {
@@ -36,6 +37,8 @@ export const EVERYONE = "Everyone";
 /** Everyone and single roles exclude each other. Without any role left it is as open as it was before. */
 export const managerRules: Rules = {
     tick: (row: Row, saved: Row, what, isOn) => {
+        // To take away what isn't there must not touch anything else.
+        if (!isOn && !row.has(what.id)) return row;
         if (what.id === EVERYONE) return isOn ? new Map([[EVERYONE, ON]]) : saved.has(EVERYONE) ? new Map() : saved;
         const next = new Map(row);
         if (isOn) {
@@ -47,6 +50,7 @@ export const managerRules: Rules = {
     // Nobody is shut out who was let in meanwhile, and nobody new is needed beside everyone.
     settle: (row) => (row.has(EVERYONE) ? new Map([[EVERYONE, ON]]) : row),
     count: () => 1,
+    isApart: (left, right) => left.id === EVERYONE || right.id === EVERYONE,
 };
 const closing = (saved: Rows, draft: Rows, items: Item[]) => items.filter((item) => rowOf(saved, item.id).has(EVERYONE) && draft.has(item.id) && !draft.get(item.id)!.has(EVERYONE));
 /** Those that would be left without any role. They have to be decided before the review. */
@@ -55,51 +59,56 @@ export const managerProblem = (draft: Rows, items: readonly Item[]) => {
     const [first] = withoutRole(draft, items);
     return first && `Choose at least one role for ${first.name}.`;
 };
-export const managerWords = (saved: Rows, draft: Rows, nameOf: (role: string) => string): Words => ({
-    start: { title: "Pick a role", text: "Then tick the apps, forms, views and dashboards it should see. Nothing is written before you review it.", empty: "Pick a role first. Then tick what it should see here.", lookUp: "Look up a form, view or app" },
-    plus: { what: ["is added to", "are added to"], who: ["opens to", "open to"] },
-    less: { what: ["is removed from", "are removed from"], who: ["closes for", "close for"] },
-    row: { what: { plus: "will be shown", less: "will be hidden" }, who: { plus: "will see it", less: "will no longer see it" } },
-    groups: { what: () => "", who: (fact) => (fact.was ? "Can see it" : "Not chosen") },
-    rowWord: (fact, { side, picked }) => {
-        const isEveryone = (side === "what" ? picked[0].id : fact.item.id) === EVERYONE;
-        if (isEveryone) return fact.plus ? { text: "opens to everyone" } : fact.less ? { text: "closes for everyone else", isLoss: true } : undefined;
-        return side === "what" && fact.plus && rowOf(saved, fact.item.id).has(EVERYONE) ? { text: "closes for everyone else", isLoss: true } : undefined;
-    },
-    title: ({ side, picked, changes }) => {
-        if (side === "what" || !changes.length) return undefined;
-        const roles = (item: Item) => [...(draft.get(item.id) ?? rowOf(saved, item.id)).keys()];
-        // With many roles only the difference says anything: "opens to Basic User".
-        if (picked.some((item) => roles(item).length > 3 && !rowOf(saved, item.id).has(EVERYONE))) return undefined;
-        const open = (item: Item) => {
-            const row = roles(item);
-            return row.includes(EVERYONE) ? "everyone" : row.length > 3 ? plural(row.length, "role") : listed(row.map(nameOf)) || "nobody";
-        };
-        const texts = new Set(picked.map(open));
-        const [only] = texts;
-        return (
-            <>
-                {picked.length > 1 ? plural(picked.length, "entry") : picked[0].name} will be open {texts.size === 1 && only !== "everyone" && "only "}to <ins>{texts.size > 1 ? "different roles" : only}</ins>
-            </>
-        );
-    },
-    idle: ({ side, picked, facts }) => {
-        if (side === "what") return `${picked[0].id === EVERYONE ? "can see" : picked.length > 1 ? "are chosen for" : "is chosen for"} ${had(facts) || "nothing yet"}`;
-        if (picked.length > 1) return "are open to different roles";
-        const roles = facts.filter((fact) => fact.on);
-        return `is open to ${roles.some((fact) => fact.item.id === EVERYONE) ? "everyone" : roles.length > 2 ? plural(roles.length, "role") : listed(roles.map((fact) => fact.item.name)) || "nobody"}`;
-    },
-    detail: ({ side, picked, changes }) => {
-        const closed = closing(saved, draft, unique(changes.map((change) => change.who)));
-        if (closed.length) return { loss: `${tally(closed)} ${closed.length === 1 ? "closes" : "close"} for everybody else.`, text: `Today everyone can see ${closed.length === 1 ? "it" : "them"}.` };
-        const after = side === "who" && picked.length === 1 && changes.length ? draft.get(picked[0].id)?.size : 0;
-        if (after && after > 3) return { text: `${plural(after, "role")} can see it then. This does not protect the data.` };
-        return { text: "This decides what people see. It does not protect the data." };
-    },
-    nobody: "nothing",
-    also: { who: "Shown to", what: "Also sees" },
-    holds: (item, row) => `${item.one}, ${row.has(EVERYONE) ? "everyone" : plural(row.size, "role")}`,
-});
+export const managerWords = (saved: Rows, draft: Rows, nameOf: (role: string) => string): Words => {
+    const roles = (item: Item) => [...(draft.get(item.id) ?? rowOf(saved, item.id)).keys()];
+    // With many roles only the difference says anything: "opens to Basic User".
+    const saysDifference = (picked: readonly Item[]) => picked.some((item) => roles(item).length > 3 && !rowOf(saved, item.id).has(EVERYONE));
+    return {
+        start: { title: "Pick a role", text: "Then tick the apps, forms, views and dashboards it should see. Nothing is written before you review it.", empty: "Pick a role first. Then tick what it should see here.", lookUp: "Look up a form, view or app" },
+        plus: { what: ["is added to", "are added to"], who: ["opens to", "open to"] },
+        less: { what: ["is removed from", "are removed from"], who: ["closes for", "close for"] },
+        row: { what: { plus: "will be shown", less: "will be hidden" }, who: { plus: "will see it", less: "will no longer see it" } },
+        groups: { what: () => "", who: (fact) => (fact.was ? "Can see it" : "Not chosen") },
+        rowWord: (fact, { side, picked }) => {
+            const isEveryone = (side === "what" ? picked[0].id : fact.item.id) === EVERYONE;
+            if (isEveryone) return fact.plus ? { text: "opens to everyone" } : fact.less ? { text: "closes for everyone else", isLoss: true } : undefined;
+            return side === "what" && fact.plus && rowOf(saved, fact.item.id).has(EVERYONE) ? { text: "closes for everyone else", isLoss: true } : undefined;
+        },
+        title: ({ side, picked, changes }) => {
+            if (side === "what" || !changes.length || saysDifference(picked)) return undefined;
+            const open = (item: Item) => {
+                const row = roles(item);
+                return row.includes(EVERYONE) ? "everyone" : row.length > 3 ? plural(row.length, "role") : listed(row.map(nameOf)) || "nobody";
+            };
+            const texts = new Set(picked.map(open));
+            const [only] = texts;
+            return (
+                <>
+                    {picked.length > 1 ? plural(picked.length, "entry") : picked[0].name} will be open {texts.size === 1 && only !== "everyone" && "only "}to <ins>{texts.size > 1 ? "different roles" : only}</ins>
+                </>
+            );
+        },
+        idle: ({ side, picked, facts }) => {
+            if (side === "what") return `${picked[0].id === EVERYONE ? "can see" : picked.length > 1 ? "are chosen for" : "is chosen for"} ${had(facts) || "nothing yet"}`;
+            if (picked.length > 1) return "are open to different roles";
+            const roles = facts.filter((fact) => fact.on);
+            return `is open to ${roles.some((fact) => fact.item.id === EVERYONE) ? "everyone" : roles.length > 2 ? plural(roles.length, "role") : listed(roles.map((fact) => fact.item.name)) || "nobody"}`;
+        },
+        detail: ({ side, picked, changes }) => {
+            const closed = closing(saved, draft, unique(changes.map((change) => change.who)));
+            if (closed.length) return { loss: `${tally(closed)} ${closed.length === 1 ? "closes" : "close"} for everybody else.`, text: `Today everyone can see ${closed.length === 1 ? "it" : "them"}.` };
+            // The headline says for whom it is open then, but not who loses it.
+            const gone = side === "who" && !saysDifference(picked) ? unique(changes.filter(({ who, isAdded }) => !isAdded && !draft.get(who.id)?.has(EVERYONE)).map((change) => change.whatId)) : [];
+            if (gone.length) return { loss: `${few(gone.map(nameOf), 2)} will no longer see ${picked.length > 1 ? "some of them" : "it"}.`, text: "This does not protect the data." };
+            const after = side === "who" && picked.length === 1 && changes.length ? draft.get(picked[0].id)?.size : 0;
+            if (after && after > 3) return { text: `${plural(after, "role")} can see it then. This does not protect the data.` };
+            return { text: "This decides what people see. It does not protect the data." };
+        },
+        nobody: "nothing",
+        also: { who: "Shown to", what: "Also sees" },
+        holds: (item, row) => `${item.one}, ${row.has(EVERYONE) ? "everyone" : plural(row.size, "role")}`,
+    };
+};
 /** The filters of the tree. All but "Has changes" look at what is saved, so that a tick never hides its own row. */
 export const managerStates = (saved: Rows, draft: Rows): Record<string, (item: Item, picked: readonly Item[]) => boolean> => {
     const has = (item: Item, picked: readonly Item[]) => picked.some((role) => rowOf(saved, item.id).has(role.id));
@@ -120,13 +129,14 @@ export const moverRules = (typeOf: (connection: string) => string | undefined): 
         const isSame = (id: string) => typeOf(id) === typeOf(what.id);
         const before = [...saved.keys()].find(isSame);
         // It doesn't use this connector at all, or it would be left without a connection.
-        if (!before || (!isOn && before === what.id)) return row;
+        if (!before || (!isOn && (before === what.id || !row.has(what.id)))) return row;
         const next = new Map([...row].filter(([id]) => !isSame(id)));
         return next.set(isOn ? what.id : before, ON);
     },
     // Starts from what it has now: it can have moved meanwhile, or no longer use the connector.
     settle: (_row, next, added) => added.reduce<Row>((row, id) => ([...next.keys()].some((has) => typeOf(has) === typeOf(id)) ? new Map([...row].filter(([has]) => typeOf(has) !== typeOf(id))).set(id, ON) : row), next),
-    count: (changes) => changes.filter((change) => change.isAdded).length,
+    // One that moves away is the other half of one that moves here.
+    count: (changes) => Math.max(...[true, false].map((isAdded) => changes.filter((change) => change.isAdded === isAdded).length)),
     isSwap: (left, right) => typeOf(left.id) === typeOf(right.id),
 });
 export const moverWords = (notAllowed: number): Words => ({

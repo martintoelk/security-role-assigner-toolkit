@@ -345,6 +345,27 @@ it("keeps the last result to look at and copy, until the next switch", async () 
     expect(button("Show result")).toBeUndefined();
 });
 
+it("keeps no line of the last result after the next load", async () => {
+    await askToAssign();
+    await press("dialog button", "Apply to");
+    expect(button("Show result")).toBeDefined();
+    await click("Load / Refresh");
+    expect(button("Show result")).toBeUndefined();
+});
+
+it("shows a result that comes after a switch once, and leaves no line about the other environment", async () => {
+    await askToAssign();
+    replace("associate", (real) => async (...args) => {
+        switchTo("b");
+        return real(...args);
+    });
+    await press("dialog button", "Apply to");
+    expect(dialog()!.textContent).toContain("Saved 0 of 2 changes");
+    await press("dialog button", "Close");
+    expect(dialog()).toBeNull();
+    expect(button("Show result")).toBeUndefined();
+});
+
 it("takes a role away, and writes only what is still needed", async () => {
     const holds = (team: number) => ({ teamid: guid(team), roleid: guid(10) });
     environments.a.sets.teamrolescollection = [holds(1), holds(2)];
