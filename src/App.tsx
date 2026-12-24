@@ -11,7 +11,7 @@ import { openInInspector } from "./ui/inspector";
 import { leftOut, question, summarize, type Question } from "./ui/messages";
 import { plural, rebase, tally, type Item, type Rules } from "./ui/rules";
 import { Mirror, type MirrorProps, type Tab } from "./ui/Mirror";
-import { ResultDialog, ResultLine, type Result } from "./ui/Result";
+import { ResultDialog, ResultLine } from "./ui/Result";
 import { Cancelled, CHANGED, changedTo, useConnection, useSession, useTheme, useWaitingText, type Connection, type Job } from "./ui/useHost";
 import { useSheet } from "./ui/useSheet";
 import { assignerWords } from "./ui/words";
@@ -60,8 +60,6 @@ export default function App() {
     const [problem, setProblem] = useState<{ text: string; tone: Tone; key: number }>();
     /** Every call is a new message, so that the same sentence is announced again. */
     const say = (text: string, tone: Tone = "error") => setProblem((current) => (text ? { text, tone, key: (current?.key ?? 0) + 1 } : undefined));
-    /** The latest result, and whether it is on screen. It can be opened again until the next change or switch. */
-    const [result, setResult] = useState<Result>();
     /** Roles the Role Inspector has sent. They wait until the lists are there and nothing else is going on. */
     const [takeOver, setTakeOver] = useState<TakeOver>();
     const [opening, setOpening] = useState<MirrorProps["opening"]>();
@@ -71,7 +69,7 @@ export default function App() {
     const session = useSession();
     const connectionChanged = session.phase === "stale";
     const connection = useConnection(session.phase);
-    const { data, draft, question: pending, send } = useSheet<Data, Pending>(SHEET, connectionChanged);
+    const { data, draft, question: pending, result, send } = useSheet<Data, Pending>(SHEET, connectionChanged);
     /** The environment that what runs right now is about. A load has none until it has asked. */
     const [busyIn, setBusyIn] = useState<string>();
     const waitingText = useWaitingText({ isWriting: Boolean(progress), isSwitched: session.isSwitchedWrite, isStopping: Boolean(progress?.stopping), progress: progress?.completed });
@@ -127,12 +125,6 @@ export default function App() {
                   },
         [isClassic, index, businessUnits],
     );
-
-    // A result still counts while it is on screen.
-    useEffect(() => {
-        if (!connectionChanged) return;
-        setResult((current) => (current?.isOpen ? current : undefined));
-    }, [connectionChanged]);
 
     /** Runs one job of the session machine. What the job read may only be used after job.verify. */
     const run = async (kind: JobKind, label: string, title: string, work: (job: Job, progress: (text: string) => void) => Promise<void>) => {
@@ -227,8 +219,7 @@ export default function App() {
     };
 
     const apply = ({ connection, plan: { operations } }: Pending) => {
-        send({ type: "closed" });
-        setResult(undefined);
+        send({ type: "started" });
         void run("write", "Applying", "Operation failed", async (job) => {
             const controller = new AbortController();
             cancel.current = controller;
@@ -244,7 +235,7 @@ export default function App() {
             send({ type: "read", data: { ...data!, held: withWritten(data!.held, log.results.filter((one) => !one.error).map((one) => one.operation)) } });
             const summary = summarize(log, operations.length);
             // One line is enough when everything went well.
-            setResult({ summary, connection, when: new Date().toLocaleString(), isOpen: summary.tone !== "done" });
+            send({ type: "finished", result: { summary, connection, when: new Date().toLocaleString(), isOpen: summary.tone !== "done" } });
             focusSentence();
         });
     };
@@ -292,7 +283,7 @@ export default function App() {
             </Header>
             <main>
                 <Mirror
-                    key={data ? data.connection.id : ""}
+                    key={data ? data.connection.id + data.connection.url : ""}
                     what={{ label: "Roles", one: "role", items: roles }}
                     tabs={tabs}
                     saved={saved}
@@ -329,7 +320,7 @@ export default function App() {
                             {problem.text}
                         </Message>
                     )}
-                    {result && !result.isOpen && !problem && <ResultLine result={result} onShow={() => setResult({ ...result, isOpen: true })} />}
+                    {result && !result.isOpen && !problem && <ResultLine result={result} onShow={() => send({ type: "resultOpened" })} />}
                 </Mirror>
             </main>
 
@@ -385,7 +376,7 @@ export default function App() {
                 <ResultDialog
                     result={result}
                     onClose={() => {
-                        setResult({ ...result, isOpen: false });
+                        send({ type: "resultClosed" });
                         focusSentence();
                     }}
                 />

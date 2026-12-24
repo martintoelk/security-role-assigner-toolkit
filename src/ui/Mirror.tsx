@@ -2,12 +2,11 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import { Finder, type Hit } from "./Finder";
 import { Icon } from "./Icon";
 import { arrows, Menu } from "./Menu";
-import { capital, changesOf, countChanges, factOf, holders, listed, many, plural, rowOf, tally, toggle, wantedRow, withParts, withRow, type Change, type Fact, type Item, type Row, type Rows, type Rules, type Side } from "./rules";
+import { capital, changesOf, countChanges, factOf, holders, listed, many, plural, rowOf, same, tally, toggle, wantedRow, withParts, type Change, type Fact, type Item, type Row, type Rows, type Rules, type Side } from "./rules";
+import { dom, fit, other, START, step, stopOf, type Filter, type Lists, type ScreenEvent } from "./screen";
 
 // The screen of the Mirror design. Same file in every web tool: change it in the design, not here.
-
-/** Rows that are drawn at first, and again each time the end comes near. Searching always looks at all of them. */
-const PAGE = 300;
+// What is picked, filtered, sorted and open is in screen.ts, what the ticks mean in rules.ts.
 
 export interface Column {
     header: string;
@@ -113,11 +112,11 @@ const useNarrow = () => {
     }, []);
     return isNarrow;
 };
-const other = (side: Side): Side => (side === "what" ? "who" : "what");
 const NOTHING: readonly Item[] = [];
-/** The filters beside the search. */
-type Filter = "group" | "state" | "scope-what" | "scope-who";
+const NONE: Rows = new Map();
 const isFilter = (kind?: string): kind is Filter => kind === "group" || kind === "state" || Boolean(kind?.startsWith("scope-"));
+/** The values of the filter beside the search. */
+const groupsOf = (items: readonly Item[]) => [...new Set(items.flatMap((item) => item.places ?? [item.group ?? ""]))].filter(Boolean).sort((left, right) => left.localeCompare(right));
 /** A longer list of choices opens with a search. */
 const MENU = 12;
 /** Names of roles in a cell. The count stands in front, because the end of a long list is cut off. */
@@ -143,142 +142,144 @@ function Marked({ text, search }: { text: string; search: string }) {
 export function Mirror(props: MirrorProps) {
     const { what, tabs, saved, draft, onDraft, rules, words, parts, tree, scopes, copyLabel, blank, actions, problem, onReview, children, opening } = props;
     const base = useId();
-    const [tabId, setTabId] = useState(tabs[0].id);
-    const tab = tabs.find((one) => one.id === tabId) ?? tabs[0];
-    const [side, setSide] = useState<Side>();
-    const [pickedIds, setPickedIds] = useState<readonly string[]>([]);
-    const [find, setFind] = useState<Record<Side, string>>({ what: "", who: "" });
-    const [group, setGroup] = useState("");
-    const [kind, setKind] = useState("");
-    const [state, setState] = useState("");
-    const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
-    const [sort, setSort] = useState({ column: 0, isDown: false });
-    const [limit, setLimit] = useState<Record<Side, number>>({ what: PAGE, who: PAGE });
-    /** The row that the Tab key goes to, by side. */
-    const [active, setActive] = useState<Partial<Record<Side, string>>>({});
-    const [menu, setMenu] = useState<{ from: string; kind: Filter | "parts"; item?: Item }>();
-    const [finder, setFinder] = useState<"all" | "who" | "copy" | Filter>();
+    const [kept, setScreen] = useState(START);
     const [spoken, setSpoken] = useState("");
     const isNarrow = useNarrow();
-    const anchor = useRef<string>();
     const focusNext = useRef<string>();
+    /** How many rows each side would have if all were drawn. */
+    const rowCount = useRef<Record<Side, number>>({ what: 0, who: 0 });
     const panes = useRef<HTMLDivElement>(null);
     const headline = useRef<HTMLHeadingElement>(null);
 
     const allWho = useMemo(() => tabs.flatMap((one) => one.items), [tabs]);
+    const isBlank = Boolean(blank);
+    const lists = useMemo((): Lists => {
+        const isApart = rules.isApart ?? rules.isSwap;
+        const byId = isApart && new Map(what.items.map((item) => [item.id, item]));
+        return {
+            isBlank,
+            what: what.items.map((item) => item.id),
+            tabs: tabs.map(({ id, items }) => ({ id, items: items.map((item) => item.id), groups: groupsOf(items) })),
+            kinds: tree ? tree.kinds.map(([one]) => one) : [],
+            states: tree ? Object.keys(tree.states) : [],
+            scopes: (["what", "who"] as const).filter((of) => scopes?.[of]),
+            canCopy: Boolean(copyLabel),
+            hasParts: (id, side, ids) => Boolean(parts) && ids.some((one) => (side === "what" ? wantedRow(saved, draft, id).has(one) : wantedRow(saved, draft, one).has(id))),
+            isApart: byId && ((left, right) => isApart!(byId.get(left)!, byId.get(right)!)),
+        };
+        // Of the others only counts whether they are there, or what is in them.
+    }, [isBlank, what.items, tabs, rules, tree?.kinds, tree && Object.keys(tree.states).join(), Boolean(scopes?.what), Boolean(scopes?.who), copyLabel, Boolean(parts), saved, draft]);
+    const screen = useMemo(() => fit(kept, lists), [kept, lists]);
+    const send = (event: ScreenEvent) => setScreen((now) => step(now, event, lists));
+    const { side: lead, picked: pickedIds, find, group, kind, state, folded, sort, limit, active, open } = screen;
+    const menu = open?.type === "menu" ? open : undefined;
+    const finder = open?.type === "finder" ? open.kind : undefined;
+    const tab = tabs.find((one) => one.id === screen.tab) ?? tabs[0];
+    // What was open over the old lists doesn't come back with the new ones.
+    useLayoutEffect(() => {
+        if (isBlank) send({ type: "closed" });
+    }, [isBlank]);
+
     const picked = useMemo(() => {
-        if (!side || !pickedIds.length) return NOTHING;
         const ids = new Set(pickedIds);
-        return (side === "what" ? what.items : allWho).filter((item) => ids.has(item.id));
-    }, [side, pickedIds, what.items, allWho]);
-    const lead = picked.length ? side : undefined;
+        return lead ? (lead === "what" ? what.items : tab.items).filter((item) => ids.has(item.id)) : NOTHING;
+    }, [lead, pickedIds, what.items, tab]);
     const have = useMemo(() => holders(saved, draft, allWho), [saved, draft, allWho]);
+    const had = useMemo(() => holders(saved, NONE, allWho), [saved, allWho]);
     const changes = useMemo(() => changesOf(saved, draft, allWho), [saved, draft, allWho]);
     const total = useMemo(() => countChanges(rules, changes), [rules, changes]);
-    const changed = useMemo(() => new Set(changes.flatMap((change) => [change.who.id, change.whatId])), [changes]);
+    const changed = useMemo(() => ({ what: new Set(changes.map((change) => change.whatId)), who: new Set(changes.map((change) => change.who.id)) }), [changes]);
 
     const source = (of: Side) => (of === "what" ? what.items : tab.items);
+    /** The scope that is chosen. One that is no longer offered could not be seen or taken back. */
+    const scopeOf = (of: Side) => {
+        const scope = scopes?.[of];
+        return scope?.options.some((option) => option.id === scope.value) ? scope : undefined;
+    };
     const nameOf = useMemo(() => new Map(what.items.map((item) => [item.id, item.name])), [what.items]);
     /** Everything that a row shows, for the search. By what is saved, so that a tick never hides its own row. */
     const texts = useMemo(() => new Map<string, string>(), [what.items, tab, saved]);
-    const textOf = (item: Item) => {
-        let text = texts.get(item.id);
+    const textOf = (of: Side, item: Item) => {
+        let text = texts.get(dom(of, item.id));
         if (text === undefined) {
-            const isWho = !nameOf.has(item.id);
-            const cells = isWho ? [...tab.columns.map((column) => column.value(item)).filter((value) => typeof value === "string"), ...[...rowOf(saved, item.id).keys()].map((id) => nameOf.get(id) ?? "")] : [];
+            const cells = of === "who" ? [...tab.columns.map((column) => column.value(item)).filter((value) => typeof value === "string"), ...[...rowOf(saved, item.id).keys()].map((id) => nameOf.get(id) ?? "")] : [];
             text = [item.name, item.group, item.mark, item.hint, ...(item.places ?? []), ...cells].join("\n").toLocaleLowerCase();
-            texts.set(item.id, text);
+            texts.set(dom(of, item.id), text);
         }
         return text;
     };
     const shown = useMemo(() => {
+        const placeNames = tree && new Set(tree.places.map((place) => place.name));
         const seen = (of: Side) => {
             const query = wordsIn(find[of]);
-            const scope = scopes?.[of];
+            const scope = scopeOf(of);
             return source(of).filter((item) => {
                 if (query.length) {
-                    const text = textOf(item);
+                    const text = textOf(of, item);
                     if (!query.every((word) => text.includes(word))) return false;
                 }
-                if (scope?.value && !scope.has(item)) return false;
+                if (scope && !scope.has(item)) return false;
                 if (of === "what") return true;
+                // What has no place in the tree can't be ticked by "all shown" either.
+                if (placeNames && !item.places?.some((place) => placeNames.has(place))) return false;
                 if (group && !(item.places ?? [item.group]).includes(group)) return false;
-                return (!kind || item.one === kind) && (!state || lead !== "what" || !tree || tree.states[state](item, picked));
+                return (!kind || item.one === kind) && (!state || !tree || tree.states[state](item, picked));
             });
         };
         return { what: seen("what"), who: seen("who") };
     }, [what.items, tab, find, group, kind, state, lead, picked, tree, scopes, texts]);
-    const isFiltered = (of: Side) => Boolean(find[of].trim() || scopes?.[of]?.value || (of === "who" && (group || kind || state)));
+    const isFiltered = (of: Side) => Boolean(find[of].trim() || scopeOf(of) || (of === "who" && (group || kind || state)));
 
     const say = (text: string) => setSpoken((now) => (now === text ? `${text}\u00a0` : text));
-    const dom = (of: Side, id: string) => `${of}-${id}`;
 
+    /** Where the keyboard is. A row or button can go away under it, and then the next key would go nowhere. */
+    const focused = useRef<HTMLElement>();
+    const isLost = () => document.activeElement === document.body || !document.activeElement;
     useLayoutEffect(() => {
-        const id = focusNext.current;
-        if (!id) return;
+        // A sorted row can be drawn anew. Then it is another element with the same id.
+        const id = focusNext.current ?? (isLost() && focused.current?.isConnected === false ? focused.current.id : undefined);
         focusNext.current = undefined;
-        const target = document.getElementById(id);
-        target?.focus({ preventScroll: true });
-        target?.scrollIntoView?.({ block: "nearest" });
+        if (id === undefined) return;
+        // The button of a menu goes with its tick. Then the tick itself is next.
+        const next = document.getElementById(id) ?? document.getElementById(id.replace(/^u-/, "")) ?? panes.current?.querySelector<HTMLElement>(`#${lead ? other(lead) : "what"}-rows [tabindex="0"]`) ?? headline.current;
+        next?.focus({ preventScroll: true });
+        next?.scrollIntoView?.({ block: "nearest" });
     });
+    // A search gives the focus back to where it was. That can have been nowhere.
+    const wasOpen = useRef(false);
+    useLayoutEffect(() => {
+        if (wasOpen.current && !open && isLost()) headline.current?.focus({ preventScroll: true });
+        wasOpen.current = Boolean(open);
+    }, [open]);
 
     /* ---- picking ---- */
-    const pick = (of: Side, items: readonly Item[], focus?: string) => {
-        if (of !== lead) {
-            setSort({ column: 0, isDown: false });
-            panes.current?.querySelector(`#${other(of)}-rows`)?.scrollTo?.(0, 0);
-            setActive((now) => ({ ...now, [other(of)]: undefined }));
-            setLimit((now) => ({ ...now, [other(of)]: PAGE }));
-        }
-        setSide(items.length ? of : undefined);
-        setPickedIds(items.map((item) => item.id));
-        if (focus) {
-            setActive((now) => ({ ...now, [of]: focus }));
-            focusNext.current = focus;
-        }
-    };
+    // Another question: the other side starts at the top.
+    useLayoutEffect(() => {
+        if (lead) panes.current?.querySelector(`#${other(lead)}-rows`)?.scrollTo?.(0, 0);
+    }, [lead]);
     const restart = () => {
-        const id = lead === "what" ? dom("what", picked[0].id) : undefined;
-        pick("what", []);
-        focusNext.current = id ?? active.what ?? (shown.what[0] && dom("what", shown.what[0].id));
-        if (focusNext.current) setActive((now) => ({ ...now, what: focusNext.current }));
+        const id = lead === "what" ? dom("what", picked[0].id) : active.what;
+        send({ type: "restarted" });
+        focusNext.current = shown.what.length ? stopOf(shown.what.slice(0, limit.what).map((item) => dom("what", item.id)), id) : "what-find";
     };
     const show = (of: Side, item: Item, tabOf?: string) => {
-        setFind({ what: "", who: "" });
-        setGroup("");
-        setKind("");
-        setState("");
         // Nothing may hide the row that was asked for.
-        const scope = scopes?.[of];
-        if (scope?.value && !scope.has(item)) scope.onPick("");
-        if (tabOf) setTabId(tabOf);
-        // A row far down is not drawn yet.
-        setLimit((now) => ({ ...now, [of]: Math.max(PAGE, source(of).length) }));
-        anchor.current = item.id;
-        pick(of, [item], dom(of, item.id));
+        const scope = scopeOf(of);
+        if (scope && !scope.has(item)) scope.onPick("");
+        send({ type: "asked", side: of, ids: [item.id], tab: tabOf });
+        focusNext.current = dom(of, item.id);
     };
-    const pickRow = (of: Side, item: Item, event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
-        const list = shown[of];
-        const from = list.findIndex((row) => row.id === anchor.current);
-        const id = dom(of, item.id);
-        if (lead && lead !== of) {
-            anchor.current = item.id;
-            return pick(of, [item], id);
-        }
-        if (event.shiftKey && from >= 0) {
-            const to = list.indexOf(item);
-            return pick(of, list.slice(Math.min(from, to), Math.max(from, to) + 1), id);
-        }
-        anchor.current = item.id;
-        const isMore = event.ctrlKey || event.metaKey;
-        pick(of, isMore ? (picked.includes(item) ? picked.filter((row) => row !== item) : [...picked, item]) : [item], id);
+    const pickRow = (of: Side, item: Item, event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }, from?: string) => {
+        send({ type: "picked", side: of, id: item.id, from, how: event.shiftKey ? "range" : event.ctrlKey || event.metaKey ? "more" : "one", shown: shown[of].map((row) => row.id) });
+        focusNext.current = dom(of, item.id);
     };
 
     useEffect(() => {
         if (!opening) return;
         const items = (opening.side === "what" ? what.items : allWho).filter((item) => opening.ids.includes(item.id));
-        if (opening.tab) setTabId(opening.tab);
-        if (items.length) pick(opening.side, items, dom(opening.side, items[0].id));
+        if (!items.length) return;
+        send({ type: "asked", side: opening.side, ids: items.map((item) => item.id), tab: opening.tab });
+        focusNext.current = dom(opening.side, items[0].id);
     }, [opening?.key]);
 
     /* ---- the side with the ticks ---- */
@@ -291,22 +292,25 @@ export function Mirror(props: MirrorProps) {
         const list = fitting.map(factFor);
         if (lead === "what" && tree) return list;
         const own = columnsOf(other(lead));
-        const value = own[Math.min(sort.column, own.length - 1)].sortBy;
+        const by = own.find((column) => column.header === sort.header);
+        const value = (by ?? own[0]).sortBy;
+        const isDown = Boolean(by) && sort.isDown;
         const query = wordsIn(find[other(lead)]);
         const isNamed = (fact: Fact) => query.every((word) => fact.item.name.toLocaleLowerCase().includes(word));
-        return list.sort((left, right) => Number(right.item.isFirst ?? false) - Number(left.item.isFirst ?? false) || (query.length ? Number(isNamed(right)) - Number(isNamed(left)) : 0) || byText(value(left), value(right)) * (sort.isDown ? -1 : 1) || left.item.name.localeCompare(right.item.name));
+        return list.sort((left, right) => Number(right.item.isFirst ?? false) - Number(left.item.isFirst ?? false) || (query.length ? Number(isNamed(right)) - Number(isNamed(left)) : 0) || byText(value(left), value(right)) * (isDown ? -1 : 1) || left.item.name.localeCompare(right.item.name));
         // columnsOf only depends on these.
-    }, [saved, draft, picked, lead, shown, sort, isNarrow, tabId, rules, words]);
+    }, [saved, draft, picked, lead, shown, sort, isNarrow, tab, rules, words]);
 
-    function alsoOf(fact: Fact): string {
+    // Rows are sorted by what is saved, so that a tick never moves its own row. The cells say what will be.
+    function alsoOf(fact: Fact, isSaved = false): string {
         const ids = new Set(pickedIds);
         if (lead === "what") {
             // What it has now of those that take each other's place.
             if (rules.isSwap) return what.items.filter((item) => rowOf(saved, fact.item.id).has(item.id) && picked.some((one) => rules.isSwap!(item, one))).map((item) => item.name).join(", ");
-            const row = wantedRow(saved, draft, fact.item.id);
+            const row = wantedRow(saved, isSaved ? NONE : draft, fact.item.id);
             return counted(what.items.filter((item) => row.has(item.id) && (tree || !ids.has(item.id))), what.one, find.who);
         }
-        return counted((have.get(fact.item.id) ?? []).filter((item) => !ids.has(item.id) && (tree || item.one === tab.one)), tab.one, find.what);
+        return counted(((isSaved ? had : have).get(fact.item.id) ?? []).filter((item) => !ids.has(item.id) && (tree || item.one === tab.one)), tab.one, find.what);
     }
 
     interface Drawn {
@@ -319,25 +323,25 @@ export function Mirror(props: MirrorProps) {
     }
     function columnsOf(of: Side): Drawn[] {
         const name: Drawn = { header: tree && of === "who" ? "Name" : capital(of === "who" ? tab.one : what.one), sortBy: (fact) => fact.item.name };
-        const also: Drawn[] = isNarrow || !words.also[of] ? [] : [{ header: words.also[of], width: of === "who" ? "22%" : "27%", className: "also", sortBy: alsoOf, text: alsoOf }];
-        const from: Drawn[] = parts ? [{ header: parts.headers[of], width: of === "who" ? "172px" : "200px", isParts: true, sortBy: (fact) => partText(fact) }] : [];
+        const also: Drawn[] = isNarrow || !words.also[of] ? [] : [{ header: words.also[of], width: of === "who" ? "22%" : "27%", className: "also", sortBy: (fact) => alsoOf(fact, true), text: (fact) => alsoOf(fact) }];
+        const from: Drawn[] = parts ? [{ header: parts.headers[of], width: of === "who" ? "172px" : "200px", isParts: true, sortBy: (fact) => partText(fact.before) }] : [];
         const own: Drawn[] =
             of === "who"
                 ? tab.columns.filter((column) => !(isNarrow && column.isOptional)).map((column) => ({ header: column.header, width: column.width, sortBy: (fact) => column.value(fact.item), text: (fact) => { const value = column.value(fact.item); return typeof value === "number" ? value.toLocaleString() : value; }, className: tab.items.length && typeof column.value(tab.items[0]) === "number" ? "num" : undefined }))
                 : tree
                   ? []
-                  : [{ header: tab.label, width: "88px", className: "num", sortBy: (fact) => countIn(fact.item), text: (fact) => countIn(fact.item).toLocaleString() }];
+                  : [{ header: tab.label, width: "88px", className: "num", sortBy: (fact) => countIn(had, fact.item), text: (fact) => countIn(have, fact.item).toLocaleString() }];
         // In the tree the kind of a row says more than anything else.
         return tree ? [name, ...own.slice(0, 1), ...also, ...own.slice(1)] : [name, ...also, ...own, ...from];
     }
     // A function, because the rows are sorted by it further up.
-    function countIn(item: Item) {
-        return (have.get(item.id) ?? []).filter((one) => one.one === tab.one).length;
+    function countIn(all: ReadonlyMap<string, Item[]>, item: Item) {
+        return (all.get(item.id) ?? []).filter((one) => one.one === tab.one).length;
     }
-    function partText(fact: Fact): string {
-        const wanted = fact.wanted.filter((one) => one !== undefined);
-        if (!parts || !wanted.length) return "";
-        const texts = new Set(wanted.map((one) => (one.length > 2 ? `${one.length} units` : listed(one.map(parts.nameOf)))));
+    function partText(from: Fact["wanted"]): string {
+        const all = from.filter((one) => one !== undefined);
+        if (!parts || !all.length) return "";
+        const texts = new Set(all.map((one) => (one.length > 2 ? `${one.length} units` : listed(one.map(parts.nameOf)))));
         return texts.size > 1 ? "Different" : [...texts][0];
     }
 
@@ -426,6 +430,11 @@ export function Mirror(props: MirrorProps) {
     }, [lead, pickedIds, facts.length]);
 
     /* ---- drawing ---- */
+    /** What is drawn of the rows. Also counts them, so that the list grows to its last one. */
+    const cut = <T,>(of: Side, rows: readonly T[]) => {
+        rowCount.current[of] = rows.length;
+        return rows.slice(0, limit[of]);
+    };
     const seg = (options: readonly (readonly [string, string])[], value: string, onPick: (id: string) => void, prefix: string) => (
         <div className="seg" role="radiogroup" aria-label="Show" onKeyDown={arrows}>
             {options.map(([id, label]) => (
@@ -437,20 +446,25 @@ export function Mirror(props: MirrorProps) {
     );
     /** What a filter offers. The first one is everything. */
     const choices = (filter: Filter): { value: string; options: { id: string; name: string }[]; onPick: (id: string) => void } => {
-        if (filter === "group") {
-            const values = [...new Set(tab.items.flatMap((item) => item.places ?? [item.group ?? ""]))].filter(Boolean).sort((left, right) => left.localeCompare(right));
-            return { value: group, options: [{ id: "", name: tab.filter ?? "All" }, ...values.map((name) => ({ id: name, name }))], onPick: setGroup };
-        }
-        if (filter === "state") return { value: state, options: [{ id: "", name: "Any state" }, ...Object.keys(tree?.states ?? {}).map((name) => ({ id: name, name }))], onPick: setState };
-        const { label, options, value, onPick } = scopes![filter === "scope-what" ? "what" : "who"]!;
-        return { value, options: [{ id: "", name: label }, ...options], onPick };
+        if (filter === "group") return { value: group, options: [{ id: "", name: tab.filter ?? "All" }, ...groupsOf(tab.items).map((name) => ({ id: name, name }))], onPick: (value) => send({ type: "filtered", by: "group", value }) };
+        if (filter === "state") return { value: state, options: [{ id: "", name: "Any state" }, ...Object.keys(tree?.states ?? {}).map((name) => ({ id: name, name }))], onPick: (value) => send({ type: "filtered", by: "state", value }) };
+        const of = filter === "scope-what" ? "what" : "who";
+        const { label, options, onPick } = scopes![of]!;
+        return {
+            value: scopeOf(of)?.value ?? "",
+            options: [{ id: "", name: label }, ...options],
+            onPick: (value) => {
+                onPick(value);
+                send({ type: "filtered", value });
+            },
+        };
     };
     const drop = (filter: Filter) => {
         const { value, options } = choices(filter);
         const isLong = options.length > MENU;
         const label = options.find((option) => option.id === value)?.name ?? options[0].name;
         return (
-            <button type="button" className={`unitpick${value ? " set" : ""}`} id={`pick-${filter}`} aria-haspopup={isLong ? "dialog" : "menu"} aria-expanded={isLong ? undefined : menu?.kind === filter} aria-label={`Filter: ${label}`} onClick={() => (isLong ? setFinder(filter) : setMenu(menu?.kind === filter ? undefined : { from: `pick-${filter}`, kind: filter }))}>
+            <button type="button" className={`unitpick${value ? " set" : ""}`} id={`pick-${filter}`} aria-haspopup={isLong ? "dialog" : "menu"} aria-expanded={isLong ? undefined : menu?.kind === filter} aria-label={`Filter: ${label}`} onClick={() => send(menu?.kind === filter ? { type: "closed" } : { type: "opened", open: isLong ? { type: "finder", kind: filter } : { type: "menu", from: `pick-${filter}`, kind: filter } })}>
                 <span>{label}</span>
                 <Icon name="caret-down" />
             </button>
@@ -471,8 +485,8 @@ export function Mirror(props: MirrorProps) {
                         <>
                             {!(isAsking && tree) &&
                                 (tree
-                                    ? seg([["", "All"], ...tree.kinds], kind, setKind, "type-")
-                                    : seg(tabs.map((each) => [each.id, each.label] as const), tab.id, switchTab, "tab-"))}
+                                    ? seg([["", "All"], ...tree.kinds], kind, (value) => send({ type: "filtered", by: "kind", value }), "type-")
+                                    : seg(tabs.map((each) => [each.id, each.label] as const), tab.id, (id) => send({ type: "switched", tab: id }), "tab-"))}
                             <h3 className="sr-only" id="who-title">
                                 {label}
                             </h3>
@@ -490,10 +504,7 @@ export function Mirror(props: MirrorProps) {
                                 autoComplete="off"
                                 placeholder={of === "who" && tree ? `Search names, tables, roles` : `Search ${plural(source(of).length, one)}`}
                                 value={find[of]}
-                                onChange={(event) => {
-                                    setFind({ ...find, [of]: event.target.value });
-                                    setLimit({ ...limit, [of]: PAGE });
-                                }}
+                                onChange={(event) => send({ type: "searched", side: of, text: event.target.value })}
                             />
                         </label>
                         {scopes?.[of] && drop(`scope-${of}`)}
@@ -505,7 +516,7 @@ export function Mirror(props: MirrorProps) {
                     {isAsking ? (
                         <div className="first">
                             <p>{words.start.empty}</p>
-                            <button type="button" className="btn" id="lookup" onClick={() => setFinder("who")}>
+                            <button type="button" className="btn" id="lookup" onClick={() => send({ type: "opened", open: { type: "finder", kind: "who" } })}>
                                 <Icon name="magnifying-glass" />
                                 {words.start.lookUp}
                             </button>
@@ -525,21 +536,9 @@ export function Mirror(props: MirrorProps) {
         );
     };
 
-    function switchTab(id: string) {
-        const next = tabs.find((each) => each.id === id)!;
-        setTabId(id);
-        setFind({ ...find, who: "" });
-        setGroup("");
-        setSort({ column: 0, isDown: false });
-        setLimit({ ...limit, who: PAGE });
-        setActive({ ...active, who: undefined });
-        // The picked role stays. A picked team has no place in the list of users.
-        if (lead === "who") setPickedIds(next.items.length ? [next.items[0].id] : []);
-    }
-
     const grow = (of: Side) => (event: { currentTarget: HTMLElement }) => {
         const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
-        if (scrollTop + 2 * clientHeight > scrollHeight && limit[of] < source(of).length) setLimit({ ...limit, [of]: limit[of] + PAGE });
+        if (scrollTop + 2 * clientHeight > scrollHeight) send({ type: "grown", side: of, total: rowCount.current[of] });
     };
 
     const nothing = (of: Side) => (
@@ -551,13 +550,8 @@ export function Mirror(props: MirrorProps) {
                     className="link"
                     id="clear"
                     onClick={() => {
-                        setFind({ ...find, [of]: "" });
-                        scopes?.[of]?.onPick("");
-                        if (of === "who") {
-                            setGroup("");
-                            setKind("");
-                            setState("");
-                        }
+                        send({ type: "cleared", side: of });
+                        scopeOf(of)?.onPick("");
                         focusNext.current = `${of}-find`;
                     }}
                 >
@@ -570,17 +564,18 @@ export function Mirror(props: MirrorProps) {
     function drawChoices(of: Side) {
         const list = shown[of];
         if (!list.length) return nothing(of);
-        const stop = list.some((item) => dom(of, item.id) === active[of]) ? active[of] : dom(of, (list.find((item) => picked.includes(item)) ?? list[0]).id);
+        const drawn = cut(of, list);
+        const stop = stopOf(drawn.map((item) => dom(of, item.id)), active[of], dom(of, (list.find((item) => picked.includes(item)) ?? list[0]).id));
         return (
             <div role="listbox" aria-multiselectable="true" aria-labelledby={`${of}-title`} id={`${of}-list`}>
-                {list.slice(0, limit[of]).map((item, index) => {
+                {drawn.map((item, index) => {
                     const note = of === "who" ? (words.holds?.(item, wantedRow(saved, draft, item.id)) ?? (plural(wantedRow(saved, draft, item.id).size, what.one))) : tally(have.get(item.id) ?? [], { countsOnly: true }).replace(" and ", ", ") || words.nobody;
                     return (
                         <div key={item.id} className="opt" role="option" id={dom(of, item.id)} aria-selected={picked.includes(item)} aria-posinset={index + 1} aria-setsize={list.length} tabIndex={dom(of, item.id) === stop ? 0 : -1}>
                             <span>
                                 <Marked text={item.name} search={find[of]} />
                             </span>
-                            {changed.has(item.id) && (
+                            {changed[of].has(item.id) && (
                                 <>
                                     <i />
                                     <span className="sr-only">, has changes</span>
@@ -620,7 +615,7 @@ export function Mirror(props: MirrorProps) {
     };
     const cellOf = (column: Drawn, fact: Fact, id: string) => {
         if (column.isParts) {
-            const text = partText(fact);
+            const text = partText(fact.wanted);
             return (
                 <td role="gridcell" key={column.header}>
                     {fact.on > 0 && (
@@ -650,20 +645,23 @@ export function Mirror(props: MirrorProps) {
         );
     };
     const tone = (fact: Fact) => (fact.plus || (fact.isMoved && !fact.less) ? "plus" : fact.less ? "less" : "");
-    const heads = (list: Drawn[], first?: ReactNode) => (
+    const heads = (list: Drawn[], first?: ReactNode) => {
+        const sorted = Math.max(0, list.findIndex((column) => column.header === sort.header));
+        const isDown = list[sorted].header === sort.header || (!sorted && !sort.header) ? sort.isDown : false;
+        return (
         <thead>
             <tr role="row">
                 {list.map((column, index) => (
-                    <th role="columnheader" scope="col" key={column.header} className={column.className} aria-sort={first !== undefined ? undefined : sort.column === index ? (sort.isDown ? "descending" : "ascending") : "none"}>
+                    <th role="columnheader" scope="col" key={column.header} className={column.className} aria-sort={first !== undefined ? undefined : sorted === index ? (isDown ? "descending" : "ascending") : "none"}>
                         {first !== undefined ? (
                             <>
                                 <span>{column.header}</span>
                                 {index === 0 && first}
                             </>
                         ) : (
-                            <button type="button" id={`h-${index}`} data-sort={index}>
+                            <button type="button" id={`h-${index}`} data-sort={index ? column.header : ""}>
                                 {column.header}
-                                {sort.column === index && <Icon name={sort.isDown ? "caret-down" : "caret-up"} />}
+                                {sorted === index && <Icon name={isDown ? "caret-down" : "caret-up"} />}
                             </button>
                         )}
                     </th>
@@ -673,7 +671,8 @@ export function Mirror(props: MirrorProps) {
                 </th>
             </tr>
         </thead>
-    );
+        );
+    };
     const widths = (list: Drawn[]) => (
         <colgroup>
             {list.map((column) => (
@@ -698,8 +697,7 @@ export function Mirror(props: MirrorProps) {
             if (own) own.push(fact);
             else groups.set(title, [fact]);
         }
-        const ordered = [...groups.values()].flat();
-        const stop = ordered.some((fact) => dom(of, fact.item.id) === active[of]) ? active[of] : dom(of, ordered[0].item.id);
+        const stop = stopOf(cut(of, [...groups.values()].flat()).map((fact) => dom(of, fact.item.id)), active[of]);
         let left = limit[of];
         return (
             <table role="grid" aria-labelledby={`${of}-title`} aria-rowcount={facts.length}>
@@ -817,7 +815,8 @@ export function Mirror(props: MirrorProps) {
             });
         });
         if (!rows.length) return nothing("who");
-        const stop = rows.some((row) => row.id === active.who) ? active.who : rows[0].id;
+        const drawn = cut("who", rows);
+        const stop = stopOf(drawn.map((row) => row.id), active.who);
         const keys = () => tab.items.flatMap((item) => (item.places ?? []).map((place) => `${place}/${item.group ?? ""}`));
         return (
             <table role="treegrid" aria-labelledby="who-title">
@@ -826,14 +825,14 @@ export function Mirror(props: MirrorProps) {
                     columns,
                     <>
                         {!find.who.trim() && (
-                            <button type="button" className="link" id="foldall" onClick={() => setFolded(folded.size ? new Set() : new Set(keys()))}>
+                            <button type="button" className="link" id="foldall" onClick={() => send({ type: "foldedAll", keys: keys() })}>
                                 {folded.size ? "Expand all" : "Collapse all"}
                             </button>
                         )}
                         {isFiltered("who") && facts.length > 1 && bulk(facts, "0")}
                     </>,
                 )}
-                <tbody>{rows.slice(0, limit.who).map((row) => row.element(row.id === stop))}</tbody>
+                <tbody>{drawn.map((row) => row.element(row.id === stop))}</tbody>
             </table>
         );
     }
@@ -841,11 +840,6 @@ export function Mirror(props: MirrorProps) {
     /* ---- mouse and keyboard ---- */
     const paneOf = (target: EventTarget) => (target as Element).closest<HTMLElement>(".pane")?.id as Side | undefined;
     const itemOf = (of: Side, id?: string) => source(of).find((item) => item.id === id);
-    const flip = (key: string) => {
-        const next = new Set(folded);
-        if (!next.delete(key)) next.add(key);
-        setFolded(next);
-    };
     const onClick = (event: MouseEvent) => {
         const target = event.target as Element;
         const of = paneOf(target);
@@ -856,22 +850,22 @@ export function Mirror(props: MirrorProps) {
             return item && pickRow(of, item, event);
         }
         const sorter = target.closest<HTMLElement>("[data-sort]")?.dataset.sort;
-        if (sorter) return setSort({ column: Number(sorter), isDown: sort.column === Number(sorter) && !sort.isDown });
+        if (sorter !== undefined) return send({ type: "sorted", header: sorter });
         const row = target.closest<HTMLElement>(".r");
         if (!row) return;
         const main = row.querySelector<HTMLElement>(".tick")!;
         const key = target.closest<HTMLElement>("[data-fold]")?.dataset.fold;
         if (key !== undefined) {
-            setActive({ ...active, [of]: main.id });
+            send({ type: "moved", side: of, to: main.id });
             focusNext.current = main.id;
-            return flip(key);
+            return send({ type: "folded", key });
         }
         const item = itemOf(of, row.dataset.id);
         if (!item) return;
         const pop = target.closest(".pop");
-        if (pop) return setMenu(menu?.from === pop.id ? undefined : { from: pop.id, kind: "parts", item });
+        if (pop) return send(menu?.from === pop.id ? { type: "closed" } : { type: "opened", open: { type: "menu", from: pop.id, kind: "parts", item: item.id } });
         if (target.closest(".turn")) return show(of, item);
-        setActive({ ...active, [of]: main.id });
+        send({ type: "moved", side: of, to: main.id });
         main.focus({ preventScroll: true });
         change(factFor(item));
     };
@@ -885,18 +879,17 @@ export function Mirror(props: MirrorProps) {
         const me = isOption ? at : line!.querySelector<HTMLElement>(".tick")!;
         const index = all.indexOf(me);
         const move = (to: HTMLElement) => {
-            setActive({ ...active, [of]: to.id });
+            send({ type: "moved", side: of, to: to.id });
             to.focus();
         };
         const to = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: all.length - 1, PageDown: index + 12, PageUp: index - 12 }[event.key];
         if (to !== undefined) {
             event.preventDefault();
-            if (to >= all.length - 1 && limit[of] < source(of).length) setLimit({ ...limit, [of]: limit[of] + PAGE });
+            if (to >= all.length - 1) send({ type: "grown", side: of, total: rowCount.current[of] });
             const next = all[Math.max(0, Math.min(all.length - 1, to))];
             if (isOption && event.shiftKey) {
-                anchor.current ??= at.id.slice(of.length + 1);
                 const item = itemOf(of, next.id.slice(of.length + 1));
-                return item && pickRow(of, item, event);
+                return item && pickRow(of, item, event, at.id.slice(of.length + 1));
             }
             return move(next);
         }
@@ -910,7 +903,7 @@ export function Mirror(props: MirrorProps) {
         if (at === me && ((event.key === "ArrowRight" && grown === "false") || (event.key === "ArrowLeft" && grown === "true"))) {
             event.preventDefault();
             focusNext.current = me.id;
-            return flip(line!.dataset.fold ?? line!.querySelector<HTMLElement>("[data-fold]")!.dataset.fold!);
+            return send({ type: "folded", key: line!.dataset.fold ?? line!.querySelector<HTMLElement>("[data-fold]")!.dataset.fold! });
         }
         const level = Number(line!.getAttribute("aria-level") ?? 0);
         if (at === me && event.key === "ArrowLeft" && level > 1) {
@@ -941,7 +934,7 @@ export function Mirror(props: MirrorProps) {
         const focus = (id: string) => document.getElementById(id)?.focus();
         if (isCommand && event.key.toLowerCase() === "k") {
             event.preventDefault();
-            setFinder("all");
+            send({ type: "opened", open: { type: "finder", kind: "all" } });
         } else if (isCommand && event.key.toLowerCase() === "f") {
             event.preventDefault();
             focus(`${(lead && of) || (lead ? other(lead) : "what")}-find`);
@@ -955,7 +948,7 @@ export function Mirror(props: MirrorProps) {
             const zone = [".bar", "#what", "#who", ".say"].findIndex((selector) => target.closest(selector));
             stops[(zone + (event.shiftKey ? 3 : 1)) % 4]?.focus();
         } else if (event.key === "Escape") {
-            if (of && find[of]) setFind({ ...find, [of]: "" });
+            if (of && find[of]) send({ type: "searched", side: of, text: "" });
             else if (lead) restart();
         }
     };
@@ -973,20 +966,18 @@ export function Mirror(props: MirrorProps) {
         </button>
     );
     const closeMenu = (isBack = true) => {
-        if (isBack && menu) focusNext.current = document.getElementById(menu.from) ? menu.from : menu.from.replace(/^u-/, "");
-        setMenu(undefined);
-    };
-    const choose = (set: (value: string) => void, value: string) => () => {
-        set(value);
-        setLimit({ ...limit, who: PAGE });
-        closeMenu();
+        if (isBack && menu) focusNext.current = menu.from;
+        send({ type: "closed" });
     };
     const menuContent = () => {
         if (menu && menu.kind !== "parts") {
             const { value, options, onPick } = choices(menu.kind);
-            return options.map(({ id, name }) => menuItem("menuitemradio", name, id === value, choose(onPick, id)));
+            return options.map(({ id, name }) => menuItem("menuitemradio", name, id === value, () => {
+                closeMenu();
+                onPick(id);
+            }));
         }
-        const item = menu?.item;
+        const item = lead && itemOf(other(lead), menu?.item);
         if (!item || !parts || !lead) return null;
         const pairs = picked.map((one) => (lead === "what" ? { who: item, what: one } : { who: one, what: item })).filter((pair) => wantedRow(saved, draft, pair.who.id).has(pair.what.id));
         const partsOf = (pair: (typeof pairs)[number]) => wantedRow(saved, draft, pair.who.id).get(pair.what.id) ?? [];
@@ -1019,24 +1010,9 @@ export function Mirror(props: MirrorProps) {
     };
     const onHit = (hit: Hit) => {
         const which = finder;
-        setFinder(undefined);
+        send({ type: "closed" });
         if (which !== "copy") return show(hit.tab ? "who" : "what", hit.item, hit.tab);
-        // From the own business unit of the other one becomes from the own business unit of this one.
-        const model = wantedRow(saved, draft, hit.item.id);
-        onDraft(
-            picked.reduce((rows, who) => {
-                const row = new Map(
-                    [...model].flatMap(([whatId, from]) => {
-                        const item = what.items.find((one) => one.id === whatId);
-                        if (!item) return [];
-                        const known = rowOf(saved, who.id).get(whatId);
-                        const isOwn = rules.fresh && from.join() === rules.fresh(hit.item, item).join();
-                        return [[whatId, known ?? (isOwn ? rules.fresh!(who, item) : from)] as const];
-                    }),
-                );
-                return withRow(saved, rows, who.id, row);
-            }, draft),
-        );
+        onDraft(same(rules, saved, draft, picked, hit.item, what.items));
         focusNext.current = "say";
     };
 
@@ -1061,7 +1037,7 @@ export function Mirror(props: MirrorProps) {
                     </p>
                 </div>
                 <div className="acts">
-                    <button type="button" className="go" id="goto" aria-label="Go to anything, Ctrl K" onClick={() => setFinder("all")}>
+                    <button type="button" className="go" id="goto" aria-label="Go to anything, Ctrl K" onClick={() => send({ type: "opened", open: { type: "finder", kind: "all" } })}>
                         <Icon name="magnifying-glass" />
                         <span>Go to anything, Ctrl K</span>
                     </button>
@@ -1071,7 +1047,7 @@ export function Mirror(props: MirrorProps) {
                         </button>
                     )}
                     {lead === "who" && copyLabel && (
-                        <button type="button" className="btn" id="same" aria-haspopup="dialog" onClick={() => setFinder("copy")}>
+                        <button type="button" className="btn" id="same" aria-haspopup="dialog" onClick={() => send({ type: "opened", open: { type: "finder", kind: "copy" } })}>
                             <Icon name="copy" />
                             {copyLabel}
                         </button>
@@ -1097,7 +1073,7 @@ export function Mirror(props: MirrorProps) {
                 </div>
             </div>
             {children}
-            <div className="panes" data-lead={lead} ref={panes} onClick={onClick} onKeyDown={onKeyDown} onMouseDown={(event) => event.shiftKey && event.preventDefault()}>
+            <div className="panes" data-lead={lead} ref={panes} onFocus={(event) => (focused.current = event.target as HTMLElement)} onClick={onClick} onKeyDown={onKeyDown} onMouseDown={(event) => event.shiftKey && event.preventDefault()}>
                 {pane("what")}
                 {pane("who")}
             </div>
@@ -1112,14 +1088,11 @@ export function Mirror(props: MirrorProps) {
                     key={finder}
                     title={`Search ${choices(finder).options[0].name.toLowerCase()}`}
                     hits={choices(finder).options.map(({ id, name }) => ({ item: { id, name, one: "" }, note: id === choices(finder).value ? "chosen" : "" }))}
-                    onHit={({ item }) => {
-                        choose(choices(finder).onPick, item.id)();
-                        setFinder(undefined);
-                    }}
-                    onClose={() => setFinder(undefined)}
+                    onHit={({ item }) => choices(finder).onPick(item.id)}
+                    onClose={() => send({ type: "closed" })}
                 />
             )}
-            {finder && !isFilter(finder) && <Finder id={base} title={finder === "copy" ? `Same ${many(what.one)} as which ${tab.one}?` : finder === "who" ? words.start.lookUp : "Go to anything"} hits={hits(finder)} onHit={onHit} onClose={() => setFinder(undefined)} />}
+            {finder && !isFilter(finder) && <Finder id={base} title={finder === "copy" ? `Same ${many(what.one)} as which ${tab.one}?` : finder === "who" ? words.start.lookUp : "Go to anything"} hits={hits(finder)} onHit={onHit} onClose={() => send({ type: "closed" })} />}
             <p className="sr-only" id="live" aria-live="polite">
                 {spoken}
             </p>

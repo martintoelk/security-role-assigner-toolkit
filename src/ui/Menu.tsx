@@ -4,11 +4,12 @@ import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "rea
 
 /** The arrow keys move and choose within a group of radio buttons. */
 export function arrows(event: KeyboardEvent<HTMLElement>) {
-    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
-    if (!step) return;
-    event.preventDefault();
     const all = [...event.currentTarget.querySelectorAll<HTMLElement>("button")];
-    const next = all[(all.indexOf(document.activeElement as HTMLElement) + step + all.length) % all.length];
+    const now = all.indexOf(document.activeElement as HTMLElement);
+    const to = { ArrowDown: now + 1, ArrowRight: now + 1, ArrowUp: now - 1, ArrowLeft: now - 1, Home: 0, End: -1 }[event.key];
+    if (to === undefined || !all.length) return;
+    event.preventDefault();
+    const next = all[(to + all.length) % all.length];
     next.focus();
     if (event.currentTarget.getAttribute("role") === "radiogroup") next.click();
 }
@@ -23,10 +24,10 @@ export function Menu({ from, onClose, children }: { from: string; onClose: (isBa
         const { left, top, bottom } = button.getBoundingClientRect();
         menu.style.left = `${Math.max(8, Math.min(left, innerWidth - menu.offsetWidth - 8))}px`;
         menu.style.top = `${bottom + 5 + menu.offsetHeight > innerHeight ? Math.max(8, top - menu.offsetHeight - 5) : bottom + 5}px`;
-        (menu.querySelector<HTMLElement>("[aria-checked=true]") ?? menu.querySelector<HTMLElement>("button"))?.focus();
+        (menu.querySelector<HTMLElement>("[aria-checked=true]") ?? menu.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true });
         const away = (event: PointerEvent) => !(event.target as Element).closest(`.menu, [id="${from}"]`) && onClose(false);
-        // Scrolled away from its button.
-        const moved = () => Math.abs(button.getBoundingClientRect().top - top) > 1 && onClose(false);
+        // Scrolled away from its button. Closing it here would lose the focus if nobody took it back.
+        const moved = () => Math.abs(button.getBoundingClientRect().top - top) > 1 && onClose(menu.contains(document.activeElement));
         document.addEventListener("pointerdown", away);
         document.addEventListener("scroll", moved, true);
         return () => {

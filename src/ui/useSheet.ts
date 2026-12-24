@@ -13,5 +13,6 @@ export function useSheet<Data, Question>(rules: SheetRules<Data>, isStale: boole
     useEffect(() => {
         if (isStale) send({ type: "switched" });
     }, [isStale]);
-    return { ...(isStale ? (NOTHING as Sheet<Data, Question>) : sheet), send };
+    // The hook has not told the sheet yet when the screen is drawn for the first time after a switch.
+    return { ...(isStale ? step(rules, sheet, { type: "switched" }) : sheet), send };
 }

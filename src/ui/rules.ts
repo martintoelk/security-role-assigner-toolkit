@@ -44,12 +44,17 @@ export interface Rules {
      * "Everyone" beside single roles, or two connections of one connector. Added: what this draft gives and gave.
      */
     settle?: (row: Row, next: Row, added: readonly string[]) => Row;
-    /** The parts of something that is new. Must be the own ones, such as the own business unit, because "Same as..." goes by it. */
+    /**
+     * The parts of something that is new. Must be the own ones, such as the own business unit, because "Same as..." goes by it.
+     * Without any part it can't be given.
+     */
     fresh?: (who: Item, what: Item) => Parts;
     /** How many changes these are to the person who confirms them. Without it every part counts. */
     count?: (changes: Change[]) => number;
     /** Two that take each other's place, such as two connections of the same connector. A row that has none of them is left out. */
     isSwap?: (left: Item, right: Item) => boolean;
+    /** Two that no row can have at once, such as "Everyone" and a role. They can't be picked together either. Without it isSwap. */
+    isApart?: (left: Item, right: Item) => boolean;
 }
 
 export interface Change {
@@ -64,7 +69,7 @@ export const rowOf = (rows: Rows, id: string): Row => rows.get(id) ?? EMPTY;
 /** The changed rows lie over the saved ones. */
 export const wantedRow = (saved: Rows, draft: Rows, id: string): Row => draft.get(id) ?? rowOf(saved, id);
 
-const sameParts = (left: Parts = [], right: Parts = []) => left.length === right.length && left.every((part) => right.includes(part));
+const sameParts = (left: Parts = [], right: Parts = []) => left.every((part) => right.includes(part)) && right.every((part) => left.includes(part));
 const sameRow = (left: Row, right: Row) => left.size === right.size && [...left].every(([id, parts]) => sameParts(parts, right.get(id)));
 
 /** The draft with another row in it. A row that is as saved leaves the draft. */
@@ -81,8 +86,31 @@ export function tick(rules: Rules, saved: Rows, draft: Rows, who: Item, what: It
     if (rules.tick) return withRow(saved, draft, who.id, rules.tick(row, before, what, isOn, who));
     const next = new Map(row);
     if (!isOn) next.delete(what.id);
-    else if (!next.has(what.id)) next.set(what.id, before.get(what.id) ?? rules.fresh?.(who, what) ?? ON);
+    else if (!next.has(what.id)) {
+        const parts = before.get(what.id) ?? rules.fresh?.(who, what) ?? ON;
+        if (parts.length) next.set(what.id, parts);
+    }
     return withRow(saved, draft, who.id, next);
+}
+
+/**
+ * Gives every picked one exactly what another one has. From the own business unit of that one becomes from the own one of this one.
+ * What is not in the list stays as it is: nobody could see that it goes.
+ */
+export function same(rules: Rules, saved: Rows, draft: Rows, picked: readonly Item[], model: Item, what: readonly Item[]): Rows {
+    const known = new Map(what.map((item) => [item.id, item]));
+    const from = [...wantedRow(saved, draft, model.id)];
+    return picked.reduce((rows, who) => {
+        const row = new Map([...wantedRow(saved, rows, who.id)].filter(([id]) => !known.has(id)));
+        for (const [id, parts] of from) {
+            const item = known.get(id);
+            if (!item) continue;
+            const isOwn = rules.fresh && sameParts(parts, rules.fresh(model, item));
+            const now = rowOf(saved, who.id).get(id) ?? (isOwn ? rules.fresh!(who, item) : parts);
+            if (now.length) row.set(id, now);
+        }
+        return withRow(saved, rows, who.id, row);
+    }, draft);
 }
 
 /** Sets the parts of one that is ticked. Without any part it is gone. */
@@ -212,5 +240,9 @@ export function tally(items: readonly Item[], { more = "", countsOnly = false } 
     return listed([...kinds].map(([one, own]) => (countsOnly ? plural(own.length, one) : own.length === 1 ? own[0].name : `${own.length.toLocaleString()} ${more}${many(one)}`)));
 }
 export const people = (items: readonly Item[]) => items.reduce((sum, item) => sum + (item.people ?? 0), 0);
-/** "9 people", or who it is if the number is not known. */
-export const heads = (items: readonly Item[]) => (items.every((item) => item.people !== undefined) ? plural(people(items), "person") : tally(items));
+/** "9 people", or who it is if the number is not known. "Up to": somebody can be in two teams, or in a team and stand for themselves. */
+export function heads(items: readonly Item[]): string {
+    if (items.some((item) => item.people === undefined)) return tally(items);
+    const isExact = items.length < 2 || items.every((item) => item.one === "user");
+    return `${isExact ? "" : "Up to "}${plural(people(items), "person")}`;
+}
