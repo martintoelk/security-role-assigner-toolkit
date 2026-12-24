@@ -14,7 +14,7 @@ const OTHERS: Outcome[] = ["refused", "lost, saved", "lost, not saved"];
 const role = (id: string, rootRoleId: string, unit: string): SecurityRole => ({ id, rootRoleId, name: id, businessUnitId: unit, businessUnitName: unit });
 const COPIES = [role("a-root", "a", "root"), role("a-sales", "a", "sales"), role("b-root", "b", "root")];
 const TEAM: Target = { id: "t", name: "Team", type: "team", teamType: "Owner", isAgentTeam: false, isDisabled: false, businessUnitId: "root", businessUnitName: "root" };
-const INDEX = indexRoles(COPIES);
+const INDEX = indexRoles(COPIES, "modernized");
 const SETS = Array.from({ length: 2 ** COPIES.length }, (_, bits) => new Set(COPIES.filter((_, at) => bits & (1 << at)).map(({ id }) => id)));
 const heldBy = (roles: Set<string>): HeldRoles => new Map([[TEAM.id, new Set(roles)]]);
 const rootsOf = (ids: Iterable<string>) => new Set([...ids].map((id) => INDEX.byId.get(id)!.rootRoleId));

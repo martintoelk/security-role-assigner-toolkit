@@ -394,19 +394,46 @@ it("keeps changes over a refresh, but never undoes what somebody else did", asyn
     expect(environments.a.writes).toEqual([["associate", "team", guid(1), "teamroles_association", "role", guid(10)]]);
 });
 
-it("gives the role from the own business unit, and lets the user pick another one", async () => {
+/** The same role from two business units, where a team can have it from any. */
+const twoUnits = () => {
     environments.a.sets.organizations = [{ orgdborgsettings: "<EnableOwnershipAcrossBusinessUnits>true</EnableOwnershipAcrossBusinessUnits>" }];
     environments.a.sets.roles.push({ roleid: guid(12), name: "Salesperson", _parentrootroleid_value: guid(10), ...businessUnit(91, "Service") });
-    await ask();
-    expect(document.querySelectorAll("[role=option]")).toHaveLength(1);
-    expect(document.querySelector(".pop")!.textContent).toBe("Sales");
-    await act(async () => document.querySelector<HTMLElement>(".pop")!.click());
-    await press("[role=menuitemcheckbox]", "Service");
-    await press("[role=menuitemcheckbox]", "Sales");
+};
+const roleRows = () => [...document.querySelectorAll<HTMLElement>("[role=option]")];
+
+it("lists a role once for each business unit, and gives exactly the one that was picked", async () => {
+    twoUnits();
+    await click("Load / Refresh");
+    expect(roleRows()).toHaveLength(2);
+    expect(roleRows()[0].textContent).toContain("Sales");
+    expect(roleRows()[1].textContent).toContain("Service");
+    await act(async () => roleRows()[1].click());
+    await click("First team of a");
+    expect(page()).toContain("Salesperson (Service)");
     await click("Review 1 change");
-    expect(dialog()!.textContent).toContain("Salespersonfrom Service");
+    expect(dialog()!.textContent).toContain("Give Salesperson (Service) to First team of a?");
     await press("dialog button", "Apply to");
     expect(environments.a.writes).toEqual([["associate", "team", guid(1), "teamroles_association", "role", guid(12)]]);
+});
+
+it("lists only the roles of the business unit that was chosen", async () => {
+    twoUnits();
+    await click("Load / Refresh");
+    await click("All business units");
+    await press("[role^=menuitem]", "Service");
+    expect(roleRows().map((row) => row.textContent)).toEqual([expect.stringContaining("Service")]);
+});
+
+it("takes one business unit's role away and leaves the other one", async () => {
+    twoUnits();
+    environments.a.sets.teamrolescollection = [10, 12].map((role) => ({ teamid: guid(1), roleid: guid(role) }));
+    await click("Load / Refresh");
+    await act(async () => roleRows()[0].click());
+    await click("First team of a");
+    await click("Review 1 change");
+    expect(dialog()!.textContent).toContain("Keeps Salesperson (Service)");
+    await press("dialog button", "Apply to");
+    expect(environments.a.writes.map((write) => write.at(-1))).toEqual([guid(10)]);
 });
 
 it("still works when the members of the teams can't be read", async () => {
@@ -446,28 +473,27 @@ it("opens the list with the kind of record the roles are from", async () => {
     expect(document.querySelector("#tab-users")!.getAttribute("aria-checked")).toBe("true");
 });
 
-it("gives a sent role from the business unit that it was sent from", async () => {
-    environments.a.sets.organizations = [{ orgdborgsettings: "<EnableOwnershipAcrossBusinessUnits>true</EnableOwnershipAcrossBusinessUnits>" }];
-    environments.a.sets.roles.push({ roleid: guid(12), name: "Salesperson", _parentrootroleid_value: guid(10), ...businessUnit(91, "Service") });
+it("picks exactly the copy that was sent", async () => {
+    twoUnits();
     await openWith(send([12]));
+    expect(picked()).toEqual([expect.stringContaining("Service")]);
     await click("Second team of a");
-    expect(document.querySelector(".pop")!.textContent).toBe("Service");
+    await click("Review 1 change");
+    await press("dialog button", "Apply to");
+    expect(environments.a.writes.map((write) => write.at(-1))).toEqual([guid(12)]);
 });
 
-it("copies a role from the own business unit as one from the own business unit, also after the Role Inspector sent it from another one", async () => {
-    const { sets } = environments.a;
-    sets.organizations = [{ orgdborgsettings: "<EnableOwnershipAcrossBusinessUnits>true</EnableOwnershipAcrossBusinessUnits>" }];
-    sets.roles.push({ roleid: guid(12), name: "Salesperson", _parentrootroleid_value: guid(10), ...businessUnit(91, "Service") }, { roleid: guid(13), name: "Salesperson", _parentrootroleid_value: guid(10), ...businessUnit(92, "East") });
-    sets.teams[1] = { ...sets.teams[1], ...businessUnit(92, "East") };
-    sets.teamrolescollection = [{ teamid: guid(1), roleid: guid(10) }];
-    // Sent from "Service". The first team has it from its own "Sales", so the second one has to get it from its own "East".
+it("copies exactly the roles another team has, from the same business units", async () => {
+    twoUnits();
+    environments.a.sets.teams[1] = { ...environments.a.sets.teams[1], ...businessUnit(91, "Service") };
+    environments.a.sets.teamrolescollection = [{ teamid: guid(1), roleid: guid(10) }];
     await openWith(send([12]));
     await act(async () => [...document.querySelectorAll("tr.r")].find((row) => row.textContent!.includes("Second team"))!.querySelector<HTMLElement>(".turn")!.click());
     await click("Same roles as");
     await press("#finder [role=option]", "First team of a");
     await click("Review 1 change");
     await press("dialog button", "Apply to");
-    expect(environments.a.writes.map((write) => write.at(-1))).toEqual([guid(13)]);
+    expect(environments.a.writes.map((write) => write.at(-1))).toEqual([guid(10)]);
 });
 
 it("keeps no plan for roles of other business units once the environment has classic ones", async () => {

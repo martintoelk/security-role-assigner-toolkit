@@ -20,6 +20,8 @@ export interface Item {
     name: string;
     /** One of them in lower case, such as "team" or "form". */
     one: string;
+    /** Which one of several with the same name, such as the business unit of a role. */
+    from?: string;
     /** What the filter and the tree sort by, such as the business unit or the table. */
     group?: string;
     /** Only in the tree: the apps it is in. */

@@ -1,31 +1,32 @@
 import { describe, expect, it } from "vitest";
 import type { Operation, Plan } from "../src/domain/assignments";
-import { targetItems } from "../src/domain/assignments";
-import type { SecurityRole, Target } from "../src/domain/types";
+import { indexRoles, targetItems } from "../src/domain/assignments";
+import type { BusinessUnitMode, SecurityRole, Target } from "../src/domain/types";
 import { question, summarize } from "../src/ui/messages";
 
 const role: SecurityRole = { id: "r", rootRoleId: "r", name: "Salesperson", businessUnitId: "bu", businessUnitName: "Contoso" };
 const user: Target = { id: "u", name: "Anna Adler", businessUnitId: "bu", businessUnitName: "Contoso", type: "user", teamType: "", isAgentTeam: false, isDisabled: true };
 const team: Target = { ...user, id: "t", name: "Sales", type: "team", isDisabled: false };
 const applied = { operation: { action: "add", target: user, role } } as const;
-const ask = (operations: Operation[], change: Partial<Plan> = {}, mode: "modernized" | "unknown" = "modernized", members?: Map<string, number>) =>
-    question({ plan: { operations, withoutCopy: [], unknownRoles: [], ...change }, who: [...targetItems([team], members), ...targetItems([user])], saved: new Map([["u", new Map([["r", ["bu"]], ["basic", ["bu"]]])]]), nameOf: (id) => (id === "basic" ? "Basic User" : id), mode });
+const ask = (operations: Operation[], change: Partial<Plan> = {}, mode: BusinessUnitMode = "modernized", members?: Map<string, number>) =>
+    question({ plan: { operations, withoutCopy: [], unknownRoles: [], ...change }, who: [...targetItems([team], members), ...targetItems([user])], saved: new Map([["u", new Map([["r", ["bu"]], ["basic", ["bu"]]])]]), index: indexRoles([role, { ...role, id: "basic", rootRoleId: "basic", name: "Basic User" }], mode), mode });
 
 describe("question", () => {
     it("names the change, warns first, and lists before and after", () => {
         expect(ask([applied.operation])).toEqual({
-            title: "Give Salesperson to Anna Adler?",
+            title: "Give Salesperson (Contoso) to Anna Adler?",
             text: "Nobody loses anything. There is no undo.",
             warnings: ["1 disabled user will get roles too."],
             notes: [],
-            changes: [{ id: "u", name: "Anna Adler", note: "Contoso", added: [{ name: "Salesperson", note: "from Contoso" }], removed: [], kept: "Keeps Basic User" }],
+            changes: [{ id: "u", name: "Anna Adler", note: "Contoso", added: [{ name: "Salesperson", note: "from Contoso" }], removed: [], kept: "Keeps Basic User (Contoso)" }],
         });
+        expect(ask([applied.operation], {}, "classic").title).toBe("Give Salesperson to Anna Adler?");
     });
 
     it("counts who can lose access, or names them if the members are not known", () => {
         const take = [team, user].map((target): Operation => ({ action: "remove", target, role }));
         expect(ask(take, {}, "modernized", new Map([["t", 8]])).text).toBe("Up to 9 people can lose access. There is no undo.");
-        expect(ask(take)).toMatchObject({ title: "Take Salesperson from Sales and Anna Adler?", text: "Sales and Anna Adler can lose access. There is no undo." });
+        expect(ask(take)).toMatchObject({ title: "Take Salesperson (Contoso) from Sales and Anna Adler?", text: "Sales and Anna Adler can lose access. There is no undo." });
     });
 
     it("says what is given and what is taken when it is both", () => {

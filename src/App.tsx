@@ -37,8 +37,8 @@ interface Progress {
 }
 
 const SHEET: SheetRules<Data> = {
-    rowsOf: ({ held, roles }) => toRows(held, indexRoles(roles)),
-    idsOf: ({ teams, users, roles }) => [...teams, ...users].map(({ id }) => id).concat(roles.map(({ rootRoleId }) => rootRoleId)),
+    rowsOf: ({ held, roles, businessUnitMode }) => toRows(held, indexRoles(roles, businessUnitMode)),
+    idsOf: ({ teams, users, roles, businessUnitMode }) => [...teams, ...users].map(({ id }) => id).concat(roles.map(indexRoles(roles, businessUnitMode).keyOf)),
     // A role from another business unit is no plan any more once the environment has classic ones.
     isSame: (left, right) => left.connection.id === right.connection.id && left.connection.url === right.connection.url && left.businessUnitMode === right.businessUnitMode,
     rebase,
@@ -63,8 +63,8 @@ export default function App() {
     /** Roles the Role Inspector has sent. They wait until the lists are there and nothing else is going on. */
     const [takeOver, setTakeOver] = useState<TakeOver>();
     const [opening, setOpening] = useState<MirrorProps["opening"]>();
-    /** The business units that the sent roles are from, by role. */
-    const [sentFrom, setSentFrom] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
+    /** Id of the business unit whose roles are listed. Empty: all. */
+    const [unit, setUnit] = useState("");
     const cancel = useRef<AbortController>();
     const session = useSession();
     const connectionChanged = session.phase === "stale";
@@ -74,14 +74,15 @@ export default function App() {
     const [busyIn, setBusyIn] = useState<string>();
     const waitingText = useWaitingText({ isWriting: Boolean(progress), isSwitched: session.isSwitchedWrite, isStopping: Boolean(progress?.stopping), progress: progress?.completed });
 
-    const isClassic = data?.businessUnitMode === "classic";
-    const index = useMemo(() => indexRoles(data?.roles ?? []), [data?.roles]);
+    const mode = data?.businessUnitMode ?? "unknown";
+    const isClassic = mode === "classic";
+    const index = useMemo(() => indexRoles(data?.roles ?? [], mode), [data?.roles, mode]);
     const saved = useMemo(() => toRows(data?.held ?? new Map(), index), [data?.held, index]);
-    const roles = useMemo(() => roleItems(data?.roles ?? []), [data?.roles]);
+    const roles = useMemo(() => roleItems(data?.roles ?? [], mode), [data?.roles, mode]);
     const teams = useMemo(() => targetItems(data?.teams ?? [], data?.members), [data?.teams, data?.members]);
     const users = useMemo(() => targetItems(data?.users ?? []), [data?.users]);
     const targets = useMemo(() => new Map([...(data?.teams ?? []), ...(data?.users ?? [])].map((target) => [target.id, target])), [data?.teams, data?.users]);
-    const businessUnits = useMemo(() => new Map((data?.roles ?? []).map((role) => [role.businessUnitId, role.businessUnitName])), [data?.roles]);
+    const units = useMemo(() => [...new Map((data?.roles ?? []).map((role) => [role.businessUnitId, role.businessUnitName]))].map(([id, name]) => ({ id, name })).sort((left, right) => left.name.localeCompare(right.name)), [data?.roles]);
     // A team with changes stays, so that nothing is written that is not on screen.
     const shownTeams = useMemo(() => teams.filter((team) => !(ignoreAgentTeams && targets.get(team.id)!.isAgentTeam && !draft.has(team.id))), [teams, targets, ignoreAgentTeams, draft]);
 
@@ -94,36 +95,11 @@ export default function App() {
         ];
     }, [shownTeams, users, targets, data?.members]);
 
-    const ownPart = (who: { id: string }, role: { id: string }) => {
-        const own = targets.get(who.id)!.businessUnitId;
-        return [isClassic || index.copyIn(role.id, own) ? own : index.copiesOf(role.id)[0].businessUnitId];
-    };
-    const rules = useMemo(
-        (): Rules => ({
-            fresh: ownPart,
-            // From the business unit that the Role Inspector has sent it from. Not in fresh: "Same roles as..." compares with that
-            // to find out who has a role from the own business unit.
-            tick: (row, before, role, isOn, who) => {
-                const next = new Map(row);
-                if (!isOn) next.delete(role.id);
-                else if (!next.has(role.id)) next.set(role.id, before.get(role.id) ?? ((!isClassic && sentFrom.get(role.id)) || ownPart(who, role)));
-                return next;
-            },
-        }),
-        [targets, index, isClassic, sentFrom],
-    );
-    const parts = useMemo(
-        (): MirrorProps["parts"] =>
-            // With classic business units it always comes from the own one.
-            isClassic
-                ? undefined
-                : {
-                      title: "Role from business unit",
-                      headers: { who: "Gets it from", what: "From business unit" },
-                      options: (_, role) => index.copiesOf(role.id).map((copy) => ({ id: copy.businessUnitId, name: copy.businessUnitName })).sort((left, right) => left.name.localeCompare(right.name)),
-                      nameOf: (id) => businessUnits.get(id) ?? "",
-                  },
-        [isClassic, index, businessUnits],
+    // A copy is from its own business unit. With classic ones it always is the copy of the team or user.
+    const rules = useMemo((): Rules => ({ fresh: (who, role) => [isClassic ? targets.get(who.id)!.businessUnitId : index.byId.get(role.id)!.businessUnitId] }), [targets, index, isClassic]);
+    const scopes = useMemo(
+        (): MirrorProps["scopes"] => (isClassic ? undefined : { what: { label: "All business units", options: units, value: unit, onPick: setUnit, has: (role) => index.byId.get(role.id)?.businessUnitId === unit } }),
+        [isClassic, units, unit, index],
     );
 
     /** Runs one job of the session machine. What the job read may only be used after job.verify. */
@@ -158,8 +134,10 @@ export default function App() {
             await job.verify();
             const after = { ...next, connection };
             send({ type: "loaded", data: after });
-            setSentFrom(new Map());
-            if (!data || !SHEET.isSame(data, after)) setOpening(undefined);
+            if (!data || !SHEET.isSame(data, after)) {
+                setOpening(undefined);
+                setUnit("");
+            }
         });
 
     const received = (sent?: TakeOver) => {
@@ -179,16 +157,12 @@ export default function App() {
     useEffect(() => {
         if (!takeOver || !data || busy || pending || result?.isOpen) return;
         setTakeOver(undefined);
-        const owner = targets.get(takeOver.id);
-        const from = owner?.name ?? `a ${takeOver.type} that is not in the list`;
+        const from = targets.get(takeOver.id)?.name ?? `a ${takeOver.type} that is not in the list`;
         if (takeOver.url !== data.connection.url) return say(`No roles taken over: they are from ${takeOver.url}, and this tool is connected to ${data.connection.name}.`);
-        const { rows, missing } = rowsFor(takeOver.roleIds, data.roles, isClassic);
-        if (!rows.length) return say(`No roles taken over: none of the roles of ${from} was found here.`);
-        const units = new Map<string, string[]>();
-        // What the other one has from its own business unit, the next one gets from its own too.
-        for (const role of rows) if (role.businessUnitId !== owner?.businessUnitId) units.set(role.rootRoleId, [...(units.get(role.rootRoleId) ?? []), role.businessUnitId]);
-        setSentFrom(units);
-        const ids = [...new Set(rows.map((role) => role.rootRoleId))];
+        const { ids, missing } = rowsFor(takeOver.roleIds, index);
+        if (!ids.length) return say(`No roles taken over: none of the roles of ${from} was found here.`);
+        // Otherwise it could hide some of them.
+        setUnit("");
         setOpening((current) => ({ side: "what", ids, tab: `${takeOver.type}s`, key: `${Number(current?.key ?? 0) + 1}` }));
         const [is, them] = ids.length === 1 ? ["is", "it"] : ["are", "them"];
         say(`${plural(ids.length, "role")} of ${from} ${is} picked. Nothing was changed. Now tick who should get ${them}.${missing ? ` ${notFound(missing)}` : ""}`, "info");
@@ -213,7 +187,7 @@ export default function App() {
             const plan = planChanges({ saved: rows, draft: wanted, targets: changed, held, index, mode: data.businessUnitMode });
             if (!plan.operations.length) return say(["Nothing to change.", ...(wanted.size ? leftOut(plan) : ["Somebody else has made these changes already."])].join(" "), "info");
             const who = [...teams, ...users].filter((item) => wanted.has(item.id));
-            const asked = question({ plan, who, saved: rows, nameOf: (id) => index.copiesOf(id)[0].name, mode: data.businessUnitMode });
+            const asked = question({ plan, who, saved: rows, index, mode: data.businessUnitMode });
             send({ type: "asked", question: { connection: data.connection, plan, held, question: asked } });
         });
     };
@@ -271,7 +245,7 @@ export default function App() {
             <Header title="Modernized BU Security Role Assigner" connection={connection} isEmpty={!data} onLoad={() => void load()}>
                 {data && (
                     <>
-                        <span className="muted" title={isClassic ? "A team or user can only have roles from its own business unit." : "A team or user can have the same role from several business units. The business unit decides whose data it opens."}>
+                        <span className="muted" title={isClassic ? "A team or user can only have roles from its own business unit." : "A team or user can have roles from any business unit. The business unit of the role decides whose data it opens."}>
                             Business units: {MODE_LABEL[data.businessUnitMode]}
                         </span>
                         <label className="check" title="Hides the teams that Copilot Studio agents create for themselves.">
@@ -294,7 +268,7 @@ export default function App() {
                     }}
                     rules={rules}
                     words={assignerWords}
-                    parts={parts}
+                    scopes={scopes}
                     copyLabel="Same roles as…"
                     actions={(side, picked) =>
                         side === "who" &&

@@ -1,6 +1,6 @@
 import type { ChangeLog } from "../data/dataverse";
-import type { Operation, Plan } from "../domain/assignments";
-import type { BusinessUnitMode, SecurityRole } from "../domain/types";
+import { roleText, type Operation, type Plan, type RoleIndex } from "../domain/assignments";
+import type { BusinessUnitMode } from "../domain/types";
 import type { Line, Reviewed } from "./Frame";
 import { few, heads, plural, rowOf, tally, type Item, type Rows } from "./rules";
 import { explain, type Summary } from "./Result";
@@ -8,7 +8,6 @@ import { explain, type Summary } from "./Result";
 const MAX_LINES = 500;
 
 const limited = (lines: Line[]): Line[] => (lines.length > MAX_LINES ? [...lines.slice(0, MAX_LINES), `...and ${(lines.length - MAX_LINES).toLocaleString()} more`] : lines);
-const roleText = (role: SecurityRole) => (role.businessUnitName ? `${role.name} (${role.businessUnitName})` : role.name);
 const changeText = ({ action, target, role }: Operation) => `${target.name} ${action === "add" ? "+" : "−"} ${roleText(role)}`;
 const some = (lines: string[]) => lines.slice(0, 5).join(", ") + (lines.length > 5 ? ` and ${(lines.length - 5).toLocaleString()} more` : "");
 
@@ -29,20 +28,20 @@ export interface Question {
 }
 
 /** What the user must see before anything is changed: how much, for whom, and every single change. */
-export function question({ plan, who, saved, nameOf, mode }: { plan: Plan; who: readonly Item[]; saved: Rows; nameOf: (roleId: string) => string; mode: BusinessUnitMode }): Question {
+export function question({ plan, who, saved, index, mode }: { plan: Plan; who: readonly Item[]; saved: Rows; index: RoleIndex; mode: BusinessUnitMode }): Question {
     const { operations } = plan;
     const byTarget = new Map<string, Operation[]>();
     for (const operation of operations) byTarget.set(operation.target.id, [...(byTarget.get(operation.target.id) ?? []), operation]);
     const touched = who.filter((item) => byTarget.has(item.id));
     const [added, removed] = (["add", "remove"] as const).map((action) => operations.filter((operation) => operation.action === action));
     const losing = touched.filter((item) => byTarget.get(item.id)!.some(({ action }) => action === "remove"));
-    const roles = new Set(operations.map(({ role }) => role.rootRoleId));
+    const roles = new Set(operations.map(({ role }) => index.keyOf(role)));
     const disabled = new Set(added.filter(({ target }) => target.isDisabled).map(({ target }) => target.id)).size;
     const isOne = roles.size === 1 && !(added.length && removed.length);
 
     return {
         title: isOne
-            ? `${added.length ? "Give" : "Take"} ${operations[0].role.name} ${added.length ? "to" : "from"} ${tally(touched)}?`
+            ? `${added.length ? "Give" : "Take"} ${index.nameOf([...roles][0])} ${added.length ? "to" : "from"} ${tally(touched)}?`
             : `${[added.length && `Give ${plural(added.length, "role")}`, removed.length && (added.length ? `take ${removed.length.toLocaleString()} away` : `Take ${plural(removed.length, "role")} away`)].filter(Boolean).join(" and ")}?`,
         text: losing.length ? `${heads(losing)} can lose access. There is no undo.` : "Nobody loses anything. There is no undo.",
         warnings: [
@@ -53,7 +52,7 @@ export function question({ plan, who, saved, nameOf, mode }: { plan: Plan; who: 
         changes: touched.map((item) => {
             const own = byTarget.get(item.id)!;
             const lines = (action: Operation["action"]) => own.filter((operation) => operation.action === action).map(({ role }) => ({ name: role.name, note: `from ${role.businessUnitName}` }));
-            const kept = [...rowOf(saved, item.id).keys()].filter((roleId) => !own.some(({ role }) => role.rootRoleId === roleId)).map(nameOf);
+            const kept = [...rowOf(saved, item.id).keys()].filter((roleId) => !own.some(({ role }) => index.keyOf(role) === roleId)).map(index.nameOf);
             return {
                 id: item.id,
                 name: item.name,
