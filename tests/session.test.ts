@@ -39,8 +39,10 @@ function* next(world: World): Generator<World> {
         const [message, ...rest] = wire;
         if (message === "event") yield { ...world, wire: rest, session: step(session, { type: "switched" }) };
         else if (message.ticket !== session.ticket || !session.job) yield { ...world, wire: rest };
-        else yield { ...world, wire: rest, read: [...new Set([...world.read, message.env])], reported: world.reported + Number(message.write && !isValid(session, message.ticket)) };
+        else yield { ...world, wire: rest, session: session.job.kind === "load" && isValid(session, message.ticket) && message.env !== world.rows ? step(session, { type: "outdated" }) : session, read: [...new Set([...world.read, message.env])], reported: world.reported + Number(message.write && !isValid(session, message.ticket)) };
     }
+    // The user cancels, whatever is still on its way.
+    if (session.job && session.job.kind !== "write") yield { ...world, session: step(session, { type: "end", ticket: session.ticket, done: false }), read: [] };
     if (session.ticket < MAX_JOBS)
         for (const kind of KINDS) if (mayStart(session, kind)) yield { ...world, session: step(session, { type: "start", kind }), read: [] };
     const isOwn = (message: World["wire"][number]) => message !== "event" && message.ticket === session.ticket;
@@ -127,6 +129,15 @@ describe("the rules", () => {
         const next = [{ type: "start", kind: "load" } as const, { type: "switched" } as const, { type: "start", kind: "load" } as const].reduce(step, LOADED);
         expect(step(next, { type: "end", ticket: next.ticket - 1, done: true })).toBe(next);
         expect(isValid(next, next.ticket - 1)).toBe(false);
+    });
+
+    it("lets only a load mark the rows as stale, and not itself", () => {
+        for (const kind of KINDS) {
+            const session = step(step(LOADED, { type: "start", kind }), { type: "outdated" });
+            expect(session.phase).toBe(kind === "load" ? "stale" : "ready");
+            expect(isValid(session, session.ticket)).toBe(true);
+        }
+        expect(step(step(EMPTY, { type: "start", kind: "load" }), { type: "outdated" }).phase).toBe("empty");
     });
 
     it("ignores the end of a replaced job", () => {

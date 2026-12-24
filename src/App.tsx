@@ -8,7 +8,7 @@ import { openInInspector } from "./ui/inspector";
 import { confirmation, nothingToChange, summarize, type Confirmation, type Summary } from "./ui/messages";
 import { SelectionList, type Column } from "./ui/SelectionList";
 import type { JobKind } from "./domain/session";
-import { CHANGED, useSession, useTheme, WAITING, type Connection, type Job } from "./ui/useHost";
+import { Cancelled, CHANGED, useSession, useTheme, useWaitingText, type Connection, type Job } from "./ui/useHost";
 
 interface Data extends RoleData {
     connection: Connection;
@@ -75,7 +75,6 @@ export default function App() {
     const [allBusinessUnits, setAllBusinessUnits] = useState(false);
     const [busy, setBusy] = useState("");
     const [progress, setProgress] = useState<Progress>();
-    const [canCancel, setCanCancel] = useState(false);
     const [error, setError] = useState("");
     const [pending, setPending] = useState<Pending>();
     const [summary, setSummary] = useState<Summary>();
@@ -85,6 +84,7 @@ export default function App() {
     const actionButton = useRef<HTMLButtonElement | null>(null);
     const session = useSession();
     const connectionChanged = session.phase === "stale";
+    const waitingText = useWaitingText({ isWriting: Boolean(progress), isSwitched: session.isSwitchedWrite, isStopping: Boolean(progress?.stopping), progress: progress?.completed });
 
     const isClassic = data?.businessUnitMode === "classic";
     const roles = useMemo(() => (data ? (isClassic ? onePerRole(data.roles) : data.roles) : []), [data, isClassic]);
@@ -116,17 +116,17 @@ export default function App() {
             );
             done = true;
         } catch (cause) {
-            setError(`${title}: ${message(cause)}`);
+            if (!(cause instanceof Cancelled)) setError(`${title}: ${message(cause)}`);
         } finally {
             job.end(done);
             setBusy("");
             setProgress(undefined);
-            setCanCancel(false);
         }
     };
 
     const load = () =>
         run("load", "Loading teams, users and security roles...", "Load failed", async (job, progress) => {
+            actionButton.current = null;
             const connection = await job.connect();
             const loaded = await loadRoleData(progress);
             await job.verify();
@@ -142,14 +142,9 @@ export default function App() {
         setBackup("");
         if (checkedTargets.length === 0 || checkedRoles.length === 0) return setError(`Check at least one ${type} and one role.`);
         void run("read", "Reading current roles...", "Could not prepare the change", async (job, progress) => {
-            const controller = new AbortController();
-            cancel.current = controller;
-            setCanCancel(true);
             await job.verify();
             const onProgress = (done: number) => progress(`Reading current roles... ${done.toLocaleString()} of ${checkedTargets.length.toLocaleString()} ${type}s`);
-            const held = await loadHeldRoles(type, checkedTargets.map((target) => target.id), onProgress, controller.signal);
-            job.check();
-            if (controller.signal.aborted) return closeDialog();
+            const held = await loadHeldRoles(type, checkedTargets.map((target) => target.id), onProgress);
             await job.verify();
             const { businessUnitMode, connection, roles: allRoles } = data;
             const plan = planChanges({ action, allBusinessUnits, targets: checkedTargets, checkedRoles, allRoles, held, businessUnitMode });
@@ -177,16 +172,23 @@ export default function App() {
         });
     };
 
+    /** Back to where the user was, once a dialog or the busy screen has let go of the focus. */
+    const refocus = () => setTimeout(() => actionButton.current?.focus());
+
     const closeDialog = () => {
         setPending(undefined);
         setSummary(undefined);
-        // Back to where the user was, once the dialog has let go of the focus.
-        setTimeout(() => actionButton.current?.focus());
+        refocus();
     };
 
-    /** The roles the checked rows hold right now, as read for this confirmation. */
-    const saveBackup = ({ held }: Pending) =>
-        void run("read", "Saving...", "Could not save the current roles", async (job) => {
+    /**
+     * The roles the checked rows hold right now, as read for this confirmation. Not a job, because it
+     * needs no connection: a switch must not make a saved file look like a failure.
+     */
+    const saveBackup = async ({ held }: Pending) => {
+        setBusy("Saving...");
+        setError("");
+        try {
             const roleById = new Map(data?.roles.map((role) => [role.id, role]));
             const rows = checkedTargets.map((target) => ({
                 type: target.type,
@@ -195,9 +197,13 @@ export default function App() {
                 roles: [...(held.get(target.id) ?? [])].map((id) => ({ id, name: roleById.get(id)?.name, businessUnit: roleById.get(id)?.businessUnitName })),
             }));
             const path = await window.toolboxAPI.fileSystem.saveFile(`${data?.connection.name ?? "environment"} ${type} roles.json`.replace(/[\\/:*?"<>|]/g, "_"), JSON.stringify({ environment: data?.connection.name, url: data?.connection.url, savedAt: new Date().toISOString(), rows }, null, 2));
-            job.check();
             setBackup(path ? `Saved to ${path}` : "");
-        });
+        } catch (cause) {
+            setError(`Could not save the current roles: ${message(cause)}`);
+        } finally {
+            setBusy("");
+        }
+    };
 
     const inspect = () => {
         if (checkedTargets.length !== 1) return setError(`Check exactly one ${type} to inspect.`);
@@ -291,7 +297,7 @@ export default function App() {
                     {progress ? (
                         <div className="progress">
                             <strong>Changing roles</strong>
-                            {session.isWaitingForWrite && <p>{WAITING}</p>}
+                            {waitingText && <p>{waitingText}</p>}
                             <ProgressBar value={progress.completed} max={progress.total} />
                             <p>
                                 {progress.completed} of {progress.total}
@@ -310,7 +316,16 @@ export default function App() {
                     ) : (
                         <div className="progress">
                             <Spinner label={busy} />
-                            {canCancel && <Button onClick={() => cancel.current?.abort()}>Cancel</Button>}
+                            {session.canCancel && (
+                                <Button
+                                    onClick={() => {
+                                        session.cancel();
+                                        refocus();
+                                    }}
+                                >
+                                    Cancel
+                                </Button>
+                            )}
                         </div>
                     )}
                 </div>
@@ -332,7 +347,7 @@ export default function App() {
                             </DialogContent>
                             {(backup || error) && <p role="status">{error || backup}</p>}
                             <DialogActions>
-                                <Button className="first" disabled={Boolean(busy)} onClick={() => saveBackup(pending)}>
+                                <Button className="first" disabled={Boolean(busy)} onClick={() => void saveBackup(pending)}>
                                     Save current roles
                                 </Button>
                                 <Button onClick={closeDialog}>Cancel</Button>
@@ -345,9 +360,9 @@ export default function App() {
                 </Dialog>
             )}
 
-            {/* An alert, so a click beside it can't throw the result away. */}
+            {/* An alert without onOpenChange, so that neither Escape nor a click beside it can throw the result away. */}
             {summary && (
-                <Dialog open modalType="alert" onOpenChange={closeDialog}>
+                <Dialog open modalType="alert">
                     <DialogSurface>
                         <DialogBody>
                             <DialogTitle>{summary.hasWarnings ? "Done, with warnings" : "Done"}</DialogTitle>

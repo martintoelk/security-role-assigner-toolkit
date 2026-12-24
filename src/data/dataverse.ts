@@ -1,6 +1,6 @@
 import type { Operation } from "../domain/plan";
 import type { BusinessUnitMode, HeldRoles, RoleData, SecurityRole, Target, TargetType } from "../domain/types";
-import { flag, formatted, id, message, queryAll, text, type Row } from "./query";
+import { flag, formatted, id, isRefusal, message, queryAll, text, withDoubt, type Row } from "./query";
 
 /** Targets per request when reading held roles. Keeps the URL well below the limit. */
 const TARGETS_PER_REQUEST = 50;
@@ -57,14 +57,14 @@ export async function loadRoleData(onProgress?: (text: string) => void): Promise
     };
 }
 
-/** Reads the roles each target holds directly, right before a change is planned. Incomplete if the signal was aborted. */
-export async function loadHeldRoles(type: TargetType, targetIds: string[], onProgress?: (done: number) => void, signal?: AbortSignal): Promise<HeldRoles> {
+/** Reads the roles each target holds directly, right before a change is planned. onProgress can throw to stop it. */
+export async function loadHeldRoles(type: TargetType, targetIds: string[], onProgress?: (done: number) => void): Promise<HeldRoles> {
     const [set, column] = type === "team" ? ["teamrolescollection", "teamid"] : ["systemuserrolescollection", "systemuserid"];
     const held: HeldRoles = new Map(targetIds.map((targetId) => [targetId, new Set()]));
     const batches: string[][] = [];
     for (let start = 0; start < targetIds.length; start += TARGETS_PER_REQUEST) batches.push(targetIds.slice(start, start + TARGETS_PER_REQUEST));
 
-    for (let start = 0; start < batches.length && !signal?.aborted; start += PARALLEL) {
+    for (let start = 0; start < batches.length; start += PARALLEL) {
         const pages = await Promise.all(
             batches.slice(start, start + PARALLEL).map((batch) => queryAll(`${set}?$select=${column},roleid&$filter=${batch.map((targetId) => `${column} eq ${targetId}`).join(" or ")}`)),
         );
@@ -105,34 +105,31 @@ export async function applyOperations(operations: Operation[], { checkBeforeWrit
         } catch (cause) {
             return { results, stopped: message(cause) };
         }
-        const { target, role } = operation;
+        const { action, target, role } = operation;
         const stopped = `Stopped, because the connection was switched. Please check ${target.name} and the role ${role.name} in both environments.`;
-        const failure = await write(operation).then(() => undefined, message);
+        const failure = await write(operation).then(() => undefined, (cause) => ({ cause }));
         // The host picks the connection when it handles a request, so a switch at that very moment can
         // send the write to the other environment. That can't be prevented from here, only noticed.
         if (!isValid()) {
             results.push({ operation, error: "The connection was switched while this was being sent. It may have reached the other environment." });
             return { results, stopped };
         }
-        const error = failure && (await outcome(operation, failure));
-        if (failure && !isValid()) {
-            // The look came too late and may have seen the other environment, so it says nothing.
-            results.push({ operation, error: failure + UNKNOWN_OUTCOME });
-            return { results, stopped };
-        }
+        // The answer can get lost after Dataverse has saved the change, so look before calling it an error.
+        // Only a role that is there proves anything: one that is missing can also be hidden from this user.
+        const isThere = failure && action === "add" && (await holds(operation));
+        // Without a valid connection the look may have seen the other environment, so it says nothing.
+        const error = failure && !(isThere && isValid()) ? (isRefusal(failure.cause) ? message : withDoubt)(failure.cause) : undefined;
         results.push({ operation, error });
+        if (!isValid()) return { results, stopped };
         onProgress?.(results.length);
     }
     return { results };
 }
 
-const UNKNOWN_OUTCOME = " It is not known whether this change was saved.";
-
-/** The answer can get lost after Dataverse has saved the change. So look before calling it an error. */
-async function outcome({ action, target, role }: Operation, failure: string): Promise<string | undefined> {
+/** Whether the target has the role now. False if that can't be read. */
+async function holds({ target, role }: Operation): Promise<boolean> {
     const held = await loadHeldRoles(target.type, [target.id]).catch(() => undefined);
-    if (!held) return failure + UNKNOWN_OUTCOME;
-    return held.get(target.id)?.has(role.id) === (action === "add") ? undefined : failure;
+    return Boolean(held?.get(target.id)?.has(role.id));
 }
 
 function write({ action, target, role }: Operation): Promise<void> {

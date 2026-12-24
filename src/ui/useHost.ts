@@ -5,6 +5,9 @@ export type Connection = Pick<ToolBoxAPI.Connection, "id" | "name" | "url" | "en
 
 export const CHANGED = "The connection has changed. Click Load / Refresh first.";
 
+/** Why a job ended that the user has cancelled. Not a problem to report. */
+export class Cancelled extends Error {}
+
 /** Runs the callback for every ToolBox event until the component goes away. */
 function useToolBoxEvent(callback: (payload: ToolBoxAPI.ToolBoxEventPayload) => void) {
     const latest = useRef(callback);
@@ -55,7 +58,7 @@ export interface Job {
     connect: () => Promise<Connection>;
     /** Like check, and also asks the host whether this is still the job's connection. Right before a write, and after a read. */
     verify: () => Promise<void>;
-    /** Waits for the work, but not once a switch has ended the job: the host may never answer. */
+    /** Waits for the work, but not once a switch or the user has ended the job: the host may never answer. */
     until: <T>(work: Promise<T>) => Promise<T>;
     /** Ends the job. */
     end: (done: boolean) => void;
@@ -99,8 +102,8 @@ export function useSession() {
         const { ticket } = current.current;
         let ended = false;
         let release = (_cause: Error) => {};
-        const switched = new Promise<never>((_, reject) => (release = reject));
-        switched.catch(() => undefined);
+        const released = new Promise<never>((_, reject) => (release = reject));
+        released.catch(() => undefined);
         const me: NonNullable<typeof running.current> = { connection: kind === "load" ? undefined : rows.current, release };
         running.current = me;
         const valid = () => isValid(current.current, ticket);
@@ -114,6 +117,8 @@ export function useSession() {
             connect: async () => {
                 const connection = await activeConnection();
                 check();
+                // Even if this load fails, the old rows must not look current.
+                if (rows.current && !isSame(connection, rows.current)) send({ type: "outdated" });
                 return (me.connection = connection);
             },
             verify: async () => {
@@ -122,7 +127,7 @@ export function useSession() {
                 if (!same && valid()) send({ type: "switched" });
                 check();
             },
-            until: (work) => Promise.race([work, switched]),
+            until: (work) => Promise.race([work, released]),
             end: (done) => {
                 if (kind === "load" && done && valid()) rows.current = me.connection;
                 ended = true;
@@ -131,7 +136,33 @@ export function useSession() {
         };
     };
 
-    return { phase: session.phase, start, /** The connection was switched while a write was on its way, and its answer is still missing. */ isWaitingForWrite: session.job?.valid === false };
+    /** Ends a load or read at once. A write can't be taken back, so it has to be waited for. */
+    const cancel = () => {
+        const { job, ticket } = current.current;
+        if (!job || job.kind === "write") return;
+        running.current?.release(new Cancelled());
+        send({ type: "end", ticket, done: false });
+    };
+
+    const { phase, job } = session;
+    return { phase, start, cancel, canCancel: Boolean(job) && job?.kind !== "write", /** A write is on its way, and the connection was switched since. */ isSwitchedWrite: job?.kind === "write" && !job.valid };
 }
 
-export const WAITING = "The connection was switched while a change was being sent. Waiting for its answer. If none comes, close this tool and check both environments.";
+const PATIENCE_MS = 30_000;
+
+/**
+ * What to say while a write is running and its answer takes long. ToolBox sets no time limit on a
+ * request, and a write that is on its way can't be taken back, so the user has to know what to do.
+ */
+export function useWaitingText({ isWriting, isSwitched, isStopping, progress }: { isWriting: boolean; isSwitched: boolean; isStopping: boolean; progress: unknown }): string {
+    const [isSlow, setSlow] = useState(false);
+    useEffect(() => {
+        setSlow(false);
+        if (!isWriting) return;
+        const timer = setTimeout(() => setSlow(true), PATIENCE_MS);
+        return () => clearTimeout(timer);
+    }, [isWriting, progress]);
+    if (!isWriting) return "";
+    if (isSwitched) return "The connection was switched while a change was being sent. Waiting for its answer. If none comes, close this tool and check both environments.";
+    return isStopping || isSlow ? "Waiting for the answer to a change that was already sent. If none comes, close this tool and check in the environment whether it was saved." : "";
+}

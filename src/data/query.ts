@@ -32,3 +32,13 @@ export const formatted = (row: Row, column: string): string => text(row, `${colu
 
 /** Readable error text, without the prefix the ToolBox host puts in front of every failure. */
 export const message = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+
+/**
+ * Whether Dataverse itself has refused the request, so that nothing was saved. The host then passes on
+ * its error as "0x80040220: ...". Anything else, such as "Request failed: socket hang up" or "HTTP 502",
+ * can also mean that only the answer got lost.
+ */
+export const isRefusal = (cause: unknown): boolean => /^0x[0-9a-f]+: /i.test(message(cause));
+
+/** The error, followed by what it leaves open. */
+export const withDoubt = (cause: unknown, doubt = "It is not known whether this change was saved."): string => `${message(cause).replace(/([^.!?])$/, "$1.")} ${doubt}`;

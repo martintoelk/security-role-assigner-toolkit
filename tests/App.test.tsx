@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../src/App";
 import { businessUnit, FakeHost, guid } from "./fakeHost";
 
@@ -12,6 +12,8 @@ let active: string;
 let environments: Record<string, FakeHost>;
 let listeners: ((event: unknown, payload: unknown) => void)[];
 let root: Root;
+/** Where the user saves a file, and what happens meanwhile. */
+let saveFile: () => string | undefined;
 
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
 /** What ToolBox does when the user picks another connection for the tool. */
@@ -43,6 +45,7 @@ const askToAssign = async () => {
 beforeEach(async () => {
     active = "a";
     listeners = [];
+    saveFile = () => "roles.json";
     environments = Object.fromEntries(
         ["a", "b"].map((id) => {
             const host = new FakeHost();
@@ -59,6 +62,7 @@ beforeEach(async () => {
         toolboxAPI: {
             connections: { getActiveConnection: async () => ({ id: active, name: `Env ${active}`, url: `https://${active}`, environment: "Dev" }) },
             events: { on: (listener: (typeof listeners)[number]) => (listeners.push(listener), () => (listeners = listeners.filter((other) => other !== listener))) },
+            fileSystem: { saveFile: async () => saveFile() },
             utils: { getCurrentTheme: async () => "light" },
         },
     });
@@ -164,4 +168,110 @@ it("stays locked while a change is on its way, and says why", async () => {
     await settle();
     expect(loadButton().disabled).toBe(true);
     expect(document.querySelector("[role=status]")!.textContent).toContain("check both environments");
+});
+
+/** Checks one row and one role, and asks to add the role. */
+const ask = async () => {
+    await click("Load / Refresh");
+    await click("First team of a");
+    await click("Salesperson");
+};
+const alertText = () => [...document.querySelectorAll("[role=alert]")].map((element) => element.textContent).join("|");
+
+it("notices that the connection was switched away and back while it read the current roles", async () => {
+    await ask();
+    // By the time the host answers the question for the connection, it is the first one again.
+    const { connections } = window.toolboxAPI;
+    const real = connections.getActiveConnection;
+    connections.getActiveConnection = () => Promise.resolve().then(real);
+    replace("queryData", (real) => async (path) => {
+        await act(async () => (switchTo("b"), switchTo("a")));
+        return real(path);
+    });
+    await click("Add roles to team(s)");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(alertText()).toContain("The connection has changed");
+});
+
+it("asks for no confirmation if the connection changed without an event, before or while it read", async () => {
+    await ask();
+    active = "b";
+    environments.b.requests = [];
+    await click("Add roles to team(s)");
+    expect(environments.b.requests).toEqual([]);
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(alertText()).toContain("The connection has changed");
+
+    active = "a";
+    await ask();
+    replace("queryData", (real) => async (path) => {
+        const answer = await real(path);
+        active = "b";
+        return answer;
+    });
+    await click("Add roles to team(s)");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(alertText()).toContain("The connection has changed");
+});
+
+it("lets the user cancel a load or read that gets no answer, and ignores what comes late", async () => {
+    await ask();
+    const { queryData } = window.dataverseAPI;
+    const late: (() => void)[] = [];
+    replace("queryData", (real) => (path) => new Promise((resolve) => late.push(() => resolve(real(path)))));
+    for (const start of ["Add roles to team(s)", "Load / Refresh"]) {
+        await click(start);
+        expect(loadButton().disabled).toBe(true);
+        await click("Cancel");
+        expect(loadButton().disabled).toBe(false);
+        expect(alertText()).toBe("");
+        await act(async () => late.forEach((answer) => answer()));
+        await settle();
+        expect(document.querySelector("[role=dialog]")).toBeNull();
+        expect(document.querySelector("[role=status]")).toBeNull();
+    }
+    Object.assign(window.dataverseAPI, { queryData });
+    await click("Add roles to team(s)");
+    expect(document.querySelector("[role=dialog]")).not.toBeNull();
+});
+
+it("says that a file was saved, also if the connection was switched meanwhile", async () => {
+    await askToAssign();
+    saveFile = () => (switchTo("b"), "roles.json");
+    await press("[role=dialog] button", "Save current roles");
+    expect(page()).toContain("Saved to roles.json");
+    expect(page()).not.toContain("Could not save");
+});
+
+it("keeps the result on screen until it is closed", async () => {
+    await askToAssign();
+    await press("[role=dialog] button", "Assign roles");
+    await act(async () => void document.querySelector("[role=alertdialog]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await act(async () => document.querySelector<HTMLElement>(".fui-DialogSurface__backdrop")!.click());
+    await settle();
+    expect(page()).toContain("Assigned 2 of 2");
+    await press("[role=alertdialog] button", "Close");
+    expect(page()).not.toContain("Assigned 2 of 2");
+});
+
+it("says what to do when a change gets no answer, after a while or once the user cancels", async () => {
+    const timers: (() => void)[] = [];
+    const real = window.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, delay?: number) => (delay && delay >= 10_000 ? timers.push(run) : real(run, delay))) as typeof setTimeout);
+    for (const isPatient of [true, false]) {
+        await askToAssign();
+        replace("associate", () => () => new Promise(() => {}));
+        await press("[role=dialog] button", "Assign roles");
+        const text = () => document.querySelector("[role=status]")!.textContent;
+        expect(text()).not.toContain("Waiting");
+        if (isPatient) await act(async () => timers.at(-1)!());
+        else await click("Cancel remaining changes");
+        expect(text()).toContain("Waiting for the answer");
+        expect(loadButton().disabled).toBe(true);
+        await act(async () => root.unmount());
+        document.body.innerHTML = '<div id="root"></div>';
+        root = createRoot(document.getElementById("root")!);
+        await act(async () => root.render(<App />));
+    }
+    spy.mockRestore();
 });

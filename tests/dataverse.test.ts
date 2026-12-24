@@ -65,10 +65,12 @@ describe("loadHeldRoles", () => {
         expect(Math.max(...host.requests.map((path) => path.length))).toBeLessThan(4000);
     });
 
-    it("stops reading when cancelled", async () => {
+    it("stops reading when the progress callback throws", async () => {
         const host = new FakeHost().install();
-        const controller = new AbortController();
-        await loadHeldRoles("user", Array.from({ length: 1000 }, (_, index) => guid(index)), () => controller.abort(), controller.signal);
+        const cancelled = () => {
+            throw new Error("Cancelled.");
+        };
+        await expect(loadHeldRoles("user", Array.from({ length: 1000 }, (_, index) => guid(index)), cancelled)).rejects.toThrow("Cancelled.");
         expect(host.requests).toHaveLength(5);
     });
 });
@@ -91,9 +93,9 @@ describe("applyOperations", () => {
     it("tries each change once, reports the reason and carries on", async () => {
         const host = new FakeHost().install();
         const tried: string[] = [];
-        host.refuse = (target, id) => (tried.push(id), target === team.id ? "Error invoking remote method 'associate': Error: Not allowed." : undefined);
+        host.refuse = (target, id) => (tried.push(id), target === team.id ? "Error invoking remote method 'associate': Error: 0x80040220: Not allowed." : undefined);
         const { results } = await applyOperations([{ ...add(team), ownCopy: copy }, add(user)], { checkBeforeWrite, isValid });
-        expect(results.map((result) => result.error)).toEqual(["Not allowed.", undefined]);
+        expect(results.map((result) => result.error)).toEqual(["0x80040220: Not allowed.", undefined]);
         expect(tried).toEqual([role.id, role.id]);
     });
 
@@ -124,6 +126,13 @@ describe("when an answer gets lost or the connection is switched during a write"
         expect(results[0].error).toBeUndefined();
     });
 
+    it("does not take a role that is still there for a removed one", async () => {
+        host.sets.teamrolescollection.push({ teamid: team.id, roleid: role.id });
+        window.dataverseAPI.disassociate = async () => Promise.reject(new Error("0x80040220: Not allowed."));
+        const { results } = await applyOperations([{ action: "remove", target: team, role }], { checkBeforeWrite, isValid });
+        expect(results.map((result) => result.error)).toEqual(["0x80040220: Not allowed."]);
+    });
+
     it("says so if nobody can tell", async () => {
         refusing(() => host.denied.push("teamrolescollection"));
         const { results } = await applyOperations([add(team)], { checkBeforeWrite, isValid });
@@ -138,14 +147,28 @@ describe("when an answer gets lost or the connection is switched during a write"
         expect(stopped).toContain("both environments");
     });
 
-    it.each(["add", "remove"] as const)("draws no conclusion from the other environment when it can't %s", async (action) => {
-        // In the first environment the team has the role: added after all, or not removed. In the other one it hasn't.
+    it("draws no conclusion from the other environment", async () => {
+        // The other environment has the role, so there it looks as if it had been added.
         let valid = true;
-        window.dataverseAPI.associate = window.dataverseAPI.disassociate = async () => Promise.reject(new Error("Timed out."));
+        window.dataverseAPI.associate = async () => Promise.reject(new Error("Timed out."));
+        host.sets.teamrolescollection = [{ teamid: team.id, roleid: role.id }];
         const { queryData } = window.dataverseAPI;
         window.dataverseAPI.queryData = (async (path: string) => ((valid = false), queryData(path))) as typeof queryData;
-        const { results, stopped } = await applyOperations([{ action, target: team, role }], { checkBeforeWrite, isValid: () => valid });
+        const { results, stopped } = await applyOperations([add(team)], { checkBeforeWrite, isValid: () => valid });
         expect(results.map((result) => result.error)).toEqual(["Timed out. It is not known whether this change was saved."]);
         expect(stopped).toContain("both environments");
+    });
+
+    it.each(["add", "remove"] as const)("trusts a refusal to %s, and is not sure about a lost answer", async (action) => {
+        // The role is not there afterwards. That can also mean that this user may not see it (any more).
+        for (const [failure, error] of [
+            ["0x80040220: Not allowed.", "0x80040220: Not allowed."],
+            ["Request failed: socket hang up", "Request failed: socket hang up. It is not known whether this change was saved."],
+        ]) {
+            window.dataverseAPI.associate = window.dataverseAPI.disassociate = async () => Promise.reject(new Error(failure));
+            const { results, stopped } = await applyOperations([{ action, target: team, role }], { checkBeforeWrite, isValid });
+            expect(results.map((result) => result.error)).toEqual([error]);
+            expect(stopped).toBeUndefined();
+        }
     });
 });
