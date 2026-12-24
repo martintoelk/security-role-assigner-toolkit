@@ -433,6 +433,36 @@ it("gives a sent role from the business unit that it was sent from", async () =>
     expect(document.querySelector(".pop")!.textContent).toBe("Service");
 });
 
+it("copies a role from the own business unit as one from the own business unit, also after the Role Inspector sent it from another one", async () => {
+    const { sets } = environments.a;
+    sets.organizations = [{ orgdborgsettings: "<EnableOwnershipAcrossBusinessUnits>true</EnableOwnershipAcrossBusinessUnits>" }];
+    sets.roles.push({ roleid: guid(12), name: "Salesperson", _parentrootroleid_value: guid(10), ...businessUnit(91, "Service") }, { roleid: guid(13), name: "Salesperson", _parentrootroleid_value: guid(10), ...businessUnit(92, "East") });
+    sets.teams[1] = { ...sets.teams[1], ...businessUnit(92, "East") };
+    sets.teamrolescollection = [{ teamid: guid(1), roleid: guid(10) }];
+    // Sent from "Service". The first team has it from its own "Sales", so the second one has to get it from its own "East".
+    await openWith(send([12]));
+    await act(async () => [...document.querySelectorAll("tr.r")].find((row) => row.textContent!.includes("Second team"))!.querySelector<HTMLElement>(".turn")!.click());
+    await click("Same roles as");
+    await press("#finder [role=option]", "First team of a");
+    await click("Review 1 change");
+    await press("dialog button", "Apply to");
+    expect(environments.a.writes.map((write) => write.at(-1))).toEqual([guid(13)]);
+});
+
+it("keeps no plan for roles of other business units once the environment has classic ones", async () => {
+    const { sets } = environments.a;
+    sets.organizations = [{ orgdborgsettings: "<EnableOwnershipAcrossBusinessUnits>true</EnableOwnershipAcrossBusinessUnits>" }];
+    sets.roles.push({ roleid: guid(12), name: "Salesperson", _parentrootroleid_value: guid(10), ...businessUnit(91, "Service") });
+    await openWith(send([12]));
+    await click("Second team of a");
+    expect(page()).toContain("Review 1 change");
+    await click("Load / Refresh");
+    expect(page()).toContain("Review 1 change");
+    sets.organizations = [{ orgdborgsettings: "<OrgSettings />" }];
+    await click("Load / Refresh");
+    expect(page()).toContain("No changes yet");
+});
+
 it("takes no roles from another environment, or that it can't find", async () => {
     await openWith(send([10], { url: "https://b" }));
     expect(picked()).toEqual([]);

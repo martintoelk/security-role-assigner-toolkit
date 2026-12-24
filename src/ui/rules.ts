@@ -28,13 +28,17 @@ export interface Item {
     people?: number;
     /** A warning that always stands beside the name, such as "not allowed". */
     mark?: string;
+    /** Says something there that is no warning, such as "fallback form". A mark goes first. */
+    hint?: string;
     /** Stays on top however the list is sorted, such as "Everyone". */
     isFirst?: boolean;
 }
 
+type HasId = { id: string };
+
 export interface Rules {
-    /** What a row has after a tick. Without it a tick gives or takes just this one. */
-    tick?: (row: Row, saved: Row, what: Item, isOn: boolean, who: Item) => Row;
+    /** What a row has after a tick. Without it a tick gives or takes just this one. Also decides what is left after a rebase. */
+    tick?: (row: Row, saved: Row, what: HasId, isOn: boolean, who: HasId) => Row;
     /** The parts of something that is new, such as the own business unit. */
     fresh?: (who: Item, what: Item) => Parts;
     /** How many changes these are to the person who confirms them. Without it every part counts. */
@@ -87,12 +91,23 @@ export function withParts(saved: Rows, draft: Rows, who: Item, whatId: string, p
 /**
  * The same changes on newly read rows. Always use it when saved changes: the draft holds whole rows, so with it alone a role
  * that somebody else has given meanwhile would look like one to take away. Rows and roles that are gone are dropped.
+ * With a tick rule each change is a tick again, so that a row never gets what no tick could give it: "Everyone" beside a
+ * role that somebody else has just added, or two connections of one connector.
  */
-export function rebase(saved: Rows, draft: Rows, next: Rows, isThere: (id: string) => boolean = () => true): Rows {
+export function rebase(saved: Rows, draft: Rows, next: Rows, isThere: (id: string) => boolean = () => true, rules: Rules = {}): Rows {
     let result: Rows = new Map();
     for (const [id, wanted] of draft) {
         if (!isThere(id)) continue;
         const before = rowOf(saved, id);
+        if (rules.tick) {
+            const isOther = (from: Row, than: Row) => [...from.keys()].filter((whatId) => !than.has(whatId) && isThere(whatId));
+            const [gone, added] = [isOther(before, wanted), isOther(wanted, before)];
+            let ticked = rowOf(next, id);
+            for (const whatId of gone) if (ticked.has(whatId)) ticked = rules.tick(ticked, rowOf(next, id), { id: whatId }, false, { id });
+            for (const whatId of added) if (!ticked.has(whatId)) ticked = rules.tick(ticked, rowOf(next, id), { id: whatId }, true, { id });
+            result = withRow(next, result, id, ticked);
+            continue;
+        }
         const row = new Map(rowOf(next, id));
         for (const whatId of new Set([...before.keys(), ...wanted.keys()])) {
             if (!isThere(whatId)) continue;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changesOf, ON, rebase, tick, toggle, factOf, type Item, type Rows } from "../src/ui/rules";
+import { changesOf, ON, rebase, tick, toggle, factOf, type Item, type Rows, type Rules } from "../src/ui/rules";
 import { EVERYONE, managerRules, moverRules } from "../src/ui/words";
 
 const item = (id: string, one = "team"): Item => ({ id, name: id, one });
@@ -17,6 +17,22 @@ describe("rebase", () => {
         const draft = rows({ t: { a: ["1"], b: ["1", "2"], c: ["1"] }, gone: { a: ["1"] } });
         expect(rebase(saved, draft, rows({ t: { a: ["1"], b: ["1", "2"], c: ["1"] } }), (id) => id !== "gone").size).toBe(0);
         expect(rebase(saved, draft, saved, (id) => id === "t" || id === "a").size).toBe(0);
+    });
+    it("never leaves what no tick could give", () => {
+        const again = (rules: Rules, saved: string[], wanted: string[], next: string[]) => {
+            const row = (ids: string[]): Rows => new Map([["f", new Map(ids.map((id) => [id, ON]))]]);
+            return [...(rebase(row(saved), row(wanted), row(next), undefined, rules).get("f")?.keys() ?? ["as saved"])];
+        };
+        // Somebody has added a role, opened it to everyone, or closed it.
+        expect(again(managerRules, ["a"], [EVERYONE], ["a", "b"])).toEqual([EVERYONE]);
+        expect(again(managerRules, ["a"], ["a", "c"], [EVERYONE])).toEqual(["c"]);
+        expect(again(managerRules, [EVERYONE], ["a"], ["b"])).toEqual(["b", "a"]);
+        expect(again(managerRules, [EVERYONE], [], ["b"])).toEqual(["as saved"]);
+        // Somebody has moved the flow to another connection, to the same one, or away from the connector.
+        const mover = moverRules((id) => id[0]);
+        expect(again(mover, ["x1", "y1"], ["x2", "y1"], ["x3", "y2"])).toEqual(["y2", "x2"]);
+        expect(again(mover, ["x1"], ["x2"], ["x2"])).toEqual(["as saved"]);
+        expect(again(mover, ["x1", "y1"], ["x2", "y1"], ["y1"])).toEqual(["as saved"]);
     });
 });
 

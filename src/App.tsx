@@ -3,15 +3,17 @@ import { applyOperations, loadHeldRoles, loadRoleData } from "./data/dataverse";
 import { message } from "./data/query";
 import { indexRoles, planChanges, roleItems, targetItems, toRows, withWritten, type Plan } from "./domain/assignments";
 import type { JobKind } from "./domain/session";
+import type { SheetRules } from "./domain/sheet";
 import { parseTakeOver, rowsFor, type TakeOver } from "./domain/takeOver";
 import type { BusinessUnitMode, HeldRoles, RoleData, Target } from "./domain/types";
 import { ApplyButton, Busy, DialogFrame, Header, Message, Notes, Review, type Tone } from "./ui/Frame";
 import { openInInspector } from "./ui/inspector";
 import { leftOut, question, summarize, type Question } from "./ui/messages";
-import { plural, rebase, tally, type Item, type Rows, type Rules } from "./ui/rules";
+import { plural, rebase, tally, type Item, type Rules } from "./ui/rules";
 import { Mirror, type MirrorProps, type Tab } from "./ui/Mirror";
 import { ResultDialog, ResultLine, type Result } from "./ui/Result";
 import { Cancelled, CHANGED, changedTo, useConnection, useSession, useTheme, useWaitingText, type Connection, type Job } from "./ui/useHost";
+import { useSheet } from "./ui/useSheet";
 import { assignerWords } from "./ui/words";
 
 interface Data extends RoleData {
@@ -34,7 +36,13 @@ interface Progress {
     stopping?: boolean;
 }
 
-const NONE: Rows = new Map();
+const SHEET: SheetRules<Data> = {
+    rowsOf: ({ held, roles }) => toRows(held, indexRoles(roles)),
+    idsOf: ({ teams, users, roles }) => [...teams, ...users].map(({ id }) => id).concat(roles.map(({ rootRoleId }) => rootRoleId)),
+    // A role from another business unit is no plan any more once the environment has classic ones.
+    isSame: (left, right) => left.connection.id === right.connection.id && left.connection.url === right.connection.url && left.businessUnitMode === right.businessUnitMode,
+    rebase,
+};
 const MODE_LABEL: Record<BusinessUnitMode, string> = { modernized: "modernized", classic: "classic", unknown: "could not be read" };
 const notFound = (missing: number) => (missing === 1 ? "1 more role was sent, but not found here. Click Load / Refresh if it is new." : `${missing.toLocaleString()} more roles were sent, but not found here. Click Load / Refresh if they are new.`);
 const timeLeft = ({ completed, total, startedAt }: Progress) => {
@@ -46,15 +54,12 @@ const focusSentence = () => setTimeout(() => document.getElementById("say")?.foc
 
 export default function App() {
     useTheme();
-    const [loaded, setLoaded] = useState<Data>();
-    const [draft, setDraft] = useState<Rows>(NONE);
     const [ignoreAgentTeams, setIgnoreAgentTeams] = useState(true);
     const [busy, setBusy] = useState("");
     const [progress, setProgress] = useState<Progress>();
     const [problem, setProblem] = useState<{ text: string; tone: Tone; key: number }>();
     /** Every call is a new message, so that the same sentence is announced again. */
     const say = (text: string, tone: Tone = "error") => setProblem((current) => (text ? { text, tone, key: (current?.key ?? 0) + 1 } : undefined));
-    const [pending, setPending] = useState<Pending>();
     /** The latest result, and whether it is on screen. It can be opened again until the next change or switch. */
     const [result, setResult] = useState<Result>();
     /** Roles the Role Inspector has sent. They wait until the lists are there and nothing else is going on. */
@@ -66,8 +71,7 @@ export default function App() {
     const session = useSession();
     const connectionChanged = session.phase === "stale";
     const connection = useConnection(session.phase);
-    // After a switch nothing of the old environment stays on screen.
-    const data = connectionChanged ? undefined : loaded;
+    const { data, draft, question: pending, send } = useSheet<Data, Pending>(SHEET, connectionChanged);
     /** The environment that what runs right now is about. A load has none until it has asked. */
     const [busyIn, setBusyIn] = useState<string>();
     const waitingText = useWaitingText({ isWriting: Boolean(progress), isSwitched: session.isSwitchedWrite, isStopping: Boolean(progress?.stopping), progress: progress?.completed });
@@ -92,13 +96,20 @@ export default function App() {
         ];
     }, [shownTeams, users, targets, data?.members]);
 
+    const ownPart = (who: { id: string }, role: { id: string }) => {
+        const own = targets.get(who.id)!.businessUnitId;
+        return [isClassic || index.copyIn(role.id, own) ? own : index.copiesOf(role.id)[0].businessUnitId];
+    };
     const rules = useMemo(
         (): Rules => ({
-            // From the own business unit, unless the Role Inspector has sent it from another one.
-            fresh: (who, role) => {
-                const own = targets.get(who.id)!.businessUnitId;
-                const sent = !isClassic && sentFrom.get(role.id);
-                return sent || [isClassic || index.copyIn(role.id, own) ? own : index.copiesOf(role.id)[0].businessUnitId];
+            fresh: ownPart,
+            // From the business unit that the Role Inspector has sent it from. Not in fresh: "Same roles as..." compares with that
+            // to find out who has a role from the own business unit.
+            tick: (row, before, role, isOn, who) => {
+                const next = new Map(row);
+                if (!isOn) next.delete(role.id);
+                else if (!next.has(role.id)) next.set(role.id, before.get(role.id) ?? ((!isClassic && sentFrom.get(role.id)) || ownPart(who, role)));
+                return next;
             },
         }),
         [targets, index, isClassic, sentFrom],
@@ -117,11 +128,9 @@ export default function App() {
         [isClassic, index, businessUnits],
     );
 
-    // What was asked about the old connection has no answer any more. A result still counts while it is on screen.
+    // A result still counts while it is on screen.
     useEffect(() => {
         if (!connectionChanged) return;
-        setPending(undefined);
-        setDraft(NONE);
         setResult((current) => (current?.isOpen ? current : undefined));
     }, [connectionChanged]);
 
@@ -130,7 +139,7 @@ export default function App() {
         const job = session.start(kind);
         if (!job) return connectionChanged ? say(CHANGED, "warning") : undefined;
         setBusy(label);
-        setBusyIn(kind === "load" ? undefined : loaded?.connection.name);
+        setBusyIn(kind === "load" ? undefined : data?.connection.name);
         say("");
         let done = false;
         try {
@@ -155,13 +164,10 @@ export default function App() {
             const connection = await job.connect();
             const next = await loadRoleData(progress);
             await job.verify();
-            // Changes that were not applied yet stay after a refresh.
-            const isSame = data && data.connection.id === connection.id && data.connection.url === connection.url;
-            const there = new Set([...next.teams, ...next.users].map((target) => target.id).concat(next.roles.map((role) => role.rootRoleId)));
-            setDraft(isSame ? rebase(saved, draft, toRows(next.held, indexRoles(next.roles)), (id) => there.has(id)) : NONE);
-            setLoaded({ ...next, connection });
+            const after = { ...next, connection };
+            send({ type: "loaded", data: after });
             setSentFrom(new Map());
-            if (!isSame) setOpening(undefined);
+            if (!data || !SHEET.isSame(data, after)) setOpening(undefined);
         });
 
     const received = (sent?: TakeOver) => {
@@ -211,18 +217,17 @@ export default function App() {
             await job.verify();
             const now = { ...data, held: new Map([...data.held, ...held]) };
             const rows = toRows(now.held, index);
-            const wanted = rebase(saved, draft, rows);
-            setLoaded(now);
-            setDraft(wanted);
+            const { draft: wanted } = send({ type: "read", data: now });
             const plan = planChanges({ saved: rows, draft: wanted, targets: changed, held, index, mode: data.businessUnitMode });
             if (!plan.operations.length) return say(["Nothing to change.", ...(wanted.size ? leftOut(plan) : ["Somebody else has made these changes already."])].join(" "), "info");
             const who = [...teams, ...users].filter((item) => wanted.has(item.id));
-            setPending({ connection: data.connection, plan, held, question: question({ plan, who, saved: rows, nameOf: (id) => index.copiesOf(id)[0].name, mode: data.businessUnitMode }) });
+            const asked = question({ plan, who, saved: rows, nameOf: (id) => index.copiesOf(id)[0].name, mode: data.businessUnitMode });
+            send({ type: "asked", question: { connection: data.connection, plan, held, question: asked } });
         });
     };
 
     const apply = ({ connection, plan: { operations } }: Pending) => {
-        setPending(undefined);
+        send({ type: "closed" });
         setResult(undefined);
         void run("write", "Applying", "Operation failed", async (job) => {
             const controller = new AbortController();
@@ -236,9 +241,7 @@ export default function App() {
                 signal: controller.signal,
             });
             // What failed or was not attempted stays as a change to review.
-            const held = withWritten(data!.held, log.results.filter((one) => !one.error).map((one) => one.operation));
-            setLoaded({ ...data!, held });
-            setDraft(job.isValid() ? rebase(saved, draft, toRows(held, index)) : NONE);
+            send({ type: "read", data: { ...data!, held: withWritten(data!.held, log.results.filter((one) => !one.error).map((one) => one.operation)) } });
             const summary = summarize(log, operations.length);
             // One line is enough when everything went well.
             setResult({ summary, connection, when: new Date().toLocaleString(), isOpen: summary.tone !== "done" });
@@ -268,7 +271,7 @@ export default function App() {
         openInInspector(targets.get(id)!).then((sent) => latestReceived.current(sent)).catch((cause) => say(message(cause)));
     };
     const close = () => {
-        setPending(undefined);
+        send({ type: "closed" });
         say("");
     };
 
@@ -295,7 +298,7 @@ export default function App() {
                     saved={saved}
                     draft={draft}
                     onDraft={(next) => {
-                        setDraft(next);
+                        send({ type: "edited", draft: next });
                         say("");
                     }}
                     rules={rules}
@@ -353,7 +356,7 @@ export default function App() {
                 />
             )}
 
-            {pending && !connectionChanged && (
+            {pending && (
                 <DialogFrame
                     title={pending.question.title}
                     text={pending.question.text}

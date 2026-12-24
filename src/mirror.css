@@ -92,7 +92,7 @@ mark { background: light-dark(#ffe58a, #6b5200); color: light-dark(#14161b, #fff
 .opt[aria-selected=true] mark { background: light-dark(#6b5200, #ffe58a); color: inherit; }
 .unitpick svg, .pop svg { width: 12px; height: 12px; }
 .lead .find:has(~ .unitpick ~ .unitpick) { flex-basis: 225px; }
-.rows { flex: 1; overflow: auto; padding: 0 8px 12px; scroll-padding: 34px 0 12px; }
+.rows { position: relative; flex: 1; overflow: auto; padding: 0 8px 12px; scroll-padding: 34px 0 12px; }
 .first { display: grid; place-content: center; justify-items: center; gap: 16px; height: 100%; padding: 20px; text-align: center; font-size: 15px; line-height: 22px; color: var(--ink2); }
 .first .btn { color: var(--ink); font-size: 13.5px; }
 .none { padding: 28px 16px; color: var(--ink2); }
