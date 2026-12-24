@@ -1,0 +1,179 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { applyOperations, loadBusinessUnitMode, loadHeldRoles, loadRoleData } from "../src/data/dataverse";
+import type { Operation } from "../src/domain/plan";
+import type { SecurityRole, Target } from "../src/domain/types";
+import { businessUnit, FakeHost, guid } from "./fakeHost";
+
+const team: Target = { id: guid(1), name: "Sales Team", businessUnitId: guid(90), businessUnitName: "Sales", type: "team", teamType: "Owner", isAgentTeam: false, isDisabled: false };
+const user: Target = { ...team, id: guid(2), name: "Anna Adler", type: "user", teamType: "" };
+const role: SecurityRole = { id: guid(10), rootRoleId: guid(10), name: "Salesperson", businessUnitId: guid(91), businessUnitName: "Contoso" };
+const copy: SecurityRole = { ...role, id: guid(11), businessUnitId: guid(90), businessUnitName: "Sales" };
+const add = (target: Target): Operation => ({ action: "add", target, role });
+const checkBeforeWrite = async () => undefined;
+const isValid = () => true;
+
+describe("loadRoleData", () => {
+    it("follows every next-page link beyond 5,000 rows", async () => {
+        const host = new FakeHost().install();
+        host.sets.systemusers = Array.from({ length: 12001 }, (_, index) => ({ systemuserid: guid(index), fullname: `User ${index}`, isdisabled: index === 7, ...businessUnit(90, "Sales") }));
+
+        const data = await loadRoleData();
+
+        expect(new Set(data.users.map((item) => item.id)).size).toBe(12001);
+        expect(data.users.filter((item) => item.isDisabled).map((item) => item.name)).toEqual(["User 7"]);
+        expect(data.users[0]).toMatchObject({ type: "user", businessUnitId: guid(90), businessUnitName: "Sales" });
+        expect(host.requests.filter((path) => path.startsWith("systemusers")).slice(1)).toEqual([expect.stringMatching(/^systemusers\?.*skiptoken=5000$/), expect.stringMatching(/^systemusers\?.*skiptoken=10000$/)]);
+    });
+
+    it("leaves out access teams and marks agent teams", async () => {
+        const host = new FakeHost().install();
+        host.sets.teams = [
+            { teamid: guid(1), name: "Owner team", teamtype: 0, description: null },
+            { teamid: guid(2), name: "Access team", teamtype: 1, description: null },
+            { teamid: guid(3), name: "Bot team", teamtype: 0, description: "Created by Power Virtual Agents" },
+        ];
+        expect((await loadRoleData()).teams.map((item) => [item.name, item.isAgentTeam])).toEqual([["Bot team", true], ["Owner team", false]]);
+    });
+});
+
+describe("loadBusinessUnitMode", () => {
+    const setting = (value: string) => `<OrgSettings><EnableOwnershipAcrossBusinessUnits>${value}</EnableOwnershipAcrossBusinessUnits></OrgSettings>`;
+    it.each([["true", "modernized"], ["1", "modernized"], ["false", "classic"]])("reads %s as %s", async (value, mode) => {
+        new FakeHost().install().sets.organizations = [{ orgdborgsettings: setting(value) }];
+        expect(await loadBusinessUnitMode()).toBe(mode);
+    });
+
+    it("is classic without the setting, and unknown without read access", async () => {
+        const host = new FakeHost().install();
+        expect(await loadBusinessUnitMode()).toBe("classic");
+        host.denied = ["organizations"];
+        expect(await loadBusinessUnitMode()).toBe("unknown");
+    });
+
+    it.each([[null], [undefined], [""], ["  "]])("is unknown, not classic, if the setting comes back as %j", async (orgdborgsettings) => {
+        new FakeHost().install().sets.organizations = [{ orgdborgsettings }];
+        expect(await loadBusinessUnitMode()).toBe("unknown");
+    });
+});
+
+describe("loadHeldRoles", () => {
+    it("reads the roles of many users in batches, across pages", async () => {
+        const host = new FakeHost().install();
+        host.pageSize = 60;
+        const ids = Array.from({ length: 120 }, (_, index) => guid(index));
+        host.sets.systemuserrolescollection = [...ids, guid(999)].flatMap((systemuserid) => [{ systemuserid, roleid: role.id }, { systemuserid, roleid: copy.id }]);
+
+        const held = await loadHeldRoles("user", ids);
+
+        expect(held.size).toBe(120);
+        expect([...held.values()].every((roles) => roles.size === 2)).toBe(true);
+        expect(Math.max(...host.requests.map((path) => path.length))).toBeLessThan(4000);
+    });
+
+    it("stops reading when the progress callback throws", async () => {
+        const host = new FakeHost().install();
+        const cancelled = () => {
+            throw new Error("Cancelled.");
+        };
+        await expect(loadHeldRoles("user", Array.from({ length: 1000 }, (_, index) => guid(index)), cancelled)).rejects.toThrow("Cancelled.");
+        expect(host.requests).toHaveLength(5);
+    });
+});
+
+describe("applyOperations", () => {
+    it("uses the right relationship for teams and users", async () => {
+        const host = new FakeHost().install();
+        const onProgress = vi.fn();
+        const log = await applyOperations([add(team), add(user), { action: "remove", target: user, role }], { checkBeforeWrite, isValid, onProgress });
+
+        expect(host.writes).toEqual([
+            ["associate", "team", team.id, "teamroles_association", "role", role.id],
+            ["associate", "systemuser", user.id, "systemuserroles_association", "role", role.id],
+            ["disassociate", "systemuser", user.id, "systemuserroles_association", role.id],
+        ]);
+        expect(log.stopped).toBeUndefined();
+        expect(onProgress.mock.calls).toEqual([[1], [2], [3]]);
+    });
+
+    it("tries each change once, reports the reason and carries on", async () => {
+        const host = new FakeHost().install();
+        const tried: string[] = [];
+        host.refuse = (target, id) => (tried.push(id), target === team.id ? "Error invoking remote method 'associate': Error: 0x80040220: Not allowed." : undefined);
+        const { results } = await applyOperations([{ ...add(team), ownCopy: copy }, add(user)], { checkBeforeWrite, isValid });
+        expect(results.map((result) => result.error)).toEqual(["0x80040220: Not allowed.", undefined]);
+        expect(tried).toEqual([role.id, role.id]);
+    });
+
+    it("stops on cancel and on a changed connection, and keeps the results so far", async () => {
+        const host = new FakeHost().install();
+        const controller = new AbortController();
+        const cancelled = await applyOperations([add(team), add(user)], { checkBeforeWrite, isValid, signal: controller.signal, onProgress: () => controller.abort() });
+        expect(cancelled).toMatchObject({ stopped: "You stopped it.", results: [{ operation: { target: team } }] });
+
+        const check = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error("The connection has changed."));
+        const changed = await applyOperations([add(team), add(user)], { checkBeforeWrite: check, isValid });
+        expect(changed).toMatchObject({ stopped: "The connection has changed.", results: [{ operation: { target: team } }] });
+        expect(host.writes).toHaveLength(2);
+    });
+});
+
+describe("when an answer gets lost or the connection is switched during a write", () => {
+    let host: FakeHost;
+    beforeEach(() => void (host = new FakeHost().install()));
+    const refusing = (after: () => void) => {
+        const real = window.dataverseAPI.associate;
+        window.dataverseAPI.associate = (async (...args: Parameters<typeof real>) => { await real(...args); after(); throw new Error("Timed out."); }) as typeof real;
+    };
+
+    it("counts a change that was saved after all", async () => {
+        refusing(() => host.sets.teamrolescollection.push({ teamid: team.id, roleid: role.id }));
+        const { results } = await applyOperations([add(team)], { checkBeforeWrite, isValid });
+        expect(results[0].error).toBeUndefined();
+    });
+
+    it("does not take a role that is still there for a removed one", async () => {
+        host.sets.teamrolescollection.push({ teamid: team.id, roleid: role.id });
+        window.dataverseAPI.disassociate = async () => Promise.reject(new Error("0x80040220: Not allowed."));
+        const { results } = await applyOperations([{ action: "remove", target: team, role }], { checkBeforeWrite, isValid });
+        expect(results.map((result) => result.error)).toEqual(["0x80040220: Not allowed."]);
+    });
+
+    it("says so if nobody can tell", async () => {
+        refusing(() => host.denied.push("teamrolescollection"));
+        const { results } = await applyOperations([add(team)], { checkBeforeWrite, isValid });
+        expect(results[0].error).toBe("Timed out. It is not known whether this change was saved.");
+    });
+
+    it("stops after a write that may have reached the other environment", async () => {
+        const { results, stopped } = await applyOperations([add(team), add(user)], { checkBeforeWrite, isValid: () => host.writes.length === 0 });
+        expect(host.writes).toHaveLength(1);
+        expect(results).toHaveLength(1);
+        expect(results[0].error).toContain("other environment");
+        expect(stopped).toContain("both environments");
+    });
+
+    it("draws no conclusion from the other environment", async () => {
+        // The other environment has the role, so there it looks as if it had been added.
+        let valid = true;
+        window.dataverseAPI.associate = async () => Promise.reject(new Error("Timed out."));
+        host.sets.teamrolescollection = [{ teamid: team.id, roleid: role.id }];
+        const { queryData } = window.dataverseAPI;
+        window.dataverseAPI.queryData = (async (path: string) => ((valid = false), queryData(path))) as typeof queryData;
+        const { results, stopped } = await applyOperations([add(team)], { checkBeforeWrite, isValid: () => valid });
+        expect(results.map((result) => result.error)).toEqual(["Timed out. It is not known whether this change was saved."]);
+        expect(stopped).toContain("both environments");
+    });
+
+    it.each(["add", "remove"] as const)("trusts a refusal to %s, and is not sure about a lost answer", async (action) => {
+        // The role is not there afterwards. That can also mean that this user may not see it (any more).
+        for (const [failure, error] of [
+            ["0x80040220: Not allowed.", "0x80040220: Not allowed."],
+            ["Request failed: socket hang up", "Request failed: socket hang up. It is not known whether this change was saved."],
+        ]) {
+            window.dataverseAPI.associate = window.dataverseAPI.disassociate = async () => Promise.reject(new Error(failure));
+            const { results, stopped } = await applyOperations([{ action, target: team, role }], { checkBeforeWrite, isValid });
+            expect(results.map((result) => result.error)).toEqual([error]);
+            expect(stopped).toBeUndefined();
+        }
+    });
+});

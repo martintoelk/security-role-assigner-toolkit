@@ -1,88 +1,144 @@
-import { loadAllPages } from "./paging";
-import type { RoleData, SecurityRole, Target, TargetType } from "../domain/types";
-import type { RoleChangeOperation } from "../domain/preview";
+import type { Operation } from "../domain/plan";
+import type { BusinessUnitMode, HeldRoles, RoleData, SecurityRole, Target, TargetType } from "../domain/types";
+import { flag, formatted, id, isRefusal, message, queryAll, text, withDoubt, type Row } from "./query";
 
-export class RoleChangeCancelledError extends Error {
-    constructor() { super("Role change operation cancelled"); }
-}
+/** Targets per request when reading held roles. Keeps the URL well below the limit. */
+const TARGETS_PER_REQUEST = 50;
+/** Requests running at the same time when reading held roles. */
+const PARALLEL = 5;
 
-export interface RoleChangeResult {
-    operation: RoleChangeOperation;
-    outcome: "applied" | "applied-with-fallback" | "failed";
-    role: SecurityRole;
-    message?: string;
-}
+const byName = (left: { name: string; businessUnitName: string }, right: { name: string; businessUnitName: string }) =>
+    left.name.localeCompare(right.name) || left.businessUnitName.localeCompare(right.businessUnitName);
 
-const fetchXml = (entity: string, attributes: string[], page: number, cookie?: string, includeBusinessUnit = false) => `<fetch page="${page}"${cookie ? ` paging-cookie="${encodeURIComponent(cookie)}"` : ""}><entity name="${entity}">${attributes.map((attribute) => `<attribute name="${attribute}" />`).join("")}${includeBusinessUnit ? '<link-entity name="businessunit" from="businessunitid" to="businessunitid" link-type="outer" alias="businessunit"><attribute name="name" alias="businessunitname" /></link-entity>' : ""}</entity></fetch>`;
-const string = (record: Record<string, unknown>, key: string) => String(record[key] ?? "");
-const boolean = (record: Record<string, unknown>, key: string) => record[key] === true || record[key] === 1 || string(record, key).toLocaleLowerCase() === "true";
-const lookupId = (record: Record<string, unknown>, key: string) => {
-    const value = record[key];
-    if (value && typeof value === "object") {
-        const lookup = value as { id?: unknown; Id?: unknown; guid?: unknown };
-        return String(lookup.id ?? lookup.Id ?? lookup.guid ?? "");
+const listed = (row: Row, key: string, name: string) => ({
+    id: id(row, key),
+    name: text(row, name),
+    businessUnitId: id(row, "_businessunitid_value"),
+    businessUnitName: formatted(row, "_businessunitid_value"),
+});
+
+/** Reads the undocumented EnableOwnershipAcrossBusinessUnits setting. Without read access the mode is unknown, which must not block the tool. */
+export async function loadBusinessUnitMode(): Promise<BusinessUnitMode> {
+    try {
+        const [organization] = await queryAll("organizations?$select=orgdborgsettings");
+        const settings = organization ? text(organization, "orgdborgsettings") : "";
+        // Dataverse may leave out the value instead of refusing when the user may not read it. Calling
+        // that classic would add and remove copies that nobody picked.
+        if (!settings.trim()) return "unknown";
+        return /<EnableOwnershipAcrossBusinessUnits[^>]*>\s*(true|1)\s*</i.test(settings) ? "modernized" : "classic";
+    } catch {
+        return "unknown";
     }
-    return string(record, key);
-};
-
-/** The official Modernized BU feature flag is stored in Organization.orgdborgsettings XML. */
-export function isModernizedBusinessUnitsEnabled(orgDbOrgSettings: string) {
-    return /<EnableOwnershipAcrossBusinessUnits>\s*true\s*<\/EnableOwnershipAcrossBusinessUnits>/i.test(orgDbOrgSettings);
 }
 
-async function read(entity: string, attributes: string[], includeBusinessUnit = false) { return loadAllPages((page, cookie) => window.dataverseAPI.fetchXmlQuery(fetchXml(entity, attributes, page, cookie, includeBusinessUnit))); }
-async function readAssignments(entity: "team" | "systemuser", id: string) {
-    const intersect = entity === "team" ? "teamroles" : "systemuserroles";
-    return loadAllPages((page, cookie) => window.dataverseAPI.fetchXmlQuery(`<fetch page="${page}"${cookie ? ` paging-cookie="${encodeURIComponent(cookie)}"` : ""}><entity name="${entity}"><attribute name="${id}" /><link-entity name="${intersect}" from="${id}" to="${id}" intersect="true"><link-entity name="role" from="roleid" to="roleid" link-type="outer" alias="assignedrole"><attribute name="roleid" alias="assignedroleid" /></link-entity></link-entity></entity></fetch>`));
-}
-function toTargets(records: Record<string, unknown>[], type: TargetType): Target[] {
-    const id = type === "team" ? "teamid" : "systemuserid";
-    const name = type === "team" ? "name" : "fullname";
-    return records
-        .filter((record) => type !== "team" || Number(record.teamtype) !== 1)
-        .map((record) => ({ id: string(record, id), name: string(record, name), businessUnitId: lookupId(record, "businessunitid"), businessUnitName: string(record, "businessunitname") || string(record, "businessunitid@OData.Community.Display.V1.FormattedValue"), type, teamType: type === "team" ? string(record, "teamtype@OData.Community.Display.V1.FormattedValue") || string(record, "teamtype") : undefined, isDisabled: type === "user" ? boolean(record, "isdisabled") : undefined }));
-}
-
-export async function loadSecurityRoleData(): Promise<RoleData> {
-    const [teams, users, roles, businessUnits, teamAssignments, userAssignments, organizations] = await Promise.all([
-        read("team", ["teamid", "name", "businessunitid", "teamtype"], true), read("systemuser", ["systemuserid", "fullname", "businessunitid", "isdisabled"], true), read("role", ["roleid", "name", "businessunitid", "parentrootroleid"], true), read("businessunit", ["businessunitid", "name"]), readAssignments("team", "teamid"), readAssignments("systemuser", "systemuserid"), read("organization", ["orgdborgsettings"]),
+export async function loadRoleData(onProgress?: (text: string) => void): Promise<RoleData> {
+    const counts = { teams: 0, users: 0, roles: 0 };
+    const progress = (name: keyof typeof counts) => (count: number) => {
+        counts[name] = count;
+        onProgress?.(`Loading... ${counts.teams.toLocaleString()} teams, ${counts.users.toLocaleString()} users, ${counts.roles.toLocaleString()} roles so far`);
+    };
+    const [teams, users, roles, businessUnitMode] = await Promise.all([
+        // Type 1 is an access team, which can't hold security roles.
+        queryAll("teams?$select=name,_businessunitid_value,teamtype,description&$filter=teamtype ne 1", progress("teams")),
+        queryAll("systemusers?$select=fullname,_businessunitid_value,isdisabled", progress("users")),
+        queryAll("roles?$select=name,_businessunitid_value,_parentrootroleid_value", progress("roles")),
+        loadBusinessUnitMode(),
     ]);
-    const assignments = (rows: Record<string, unknown>[], targetId: string) => rows.filter((record) => lookupId(record, "assignedroleid")).map((record) => ({ targetId: string(record, targetId), roleId: lookupId(record, "assignedroleid") }));
-    const mappedBusinessUnits = businessUnits.map((record) => ({ id: string(record, "businessunitid"), name: string(record, "name") }));
-    const businessUnitName = (id: string) => mappedBusinessUnits.find((businessUnit) => businessUnit.id === id)?.name ?? "";
-    const mappedRoles = roles.map((record): SecurityRole => ({ id: string(record, "roleid"), rootRoleId: lookupId(record, "parentrootroleid") || string(record, "roleid"), name: string(record, "name"), businessUnitId: lookupId(record, "businessunitid"), businessUnitName: string(record, "businessunitname") || string(record, "businessunitid@OData.Community.Display.V1.FormattedValue") })).sort((left, right) => left.name.localeCompare(right.name) || (left.businessUnitName || businessUnitName(left.businessUnitId)).localeCompare(right.businessUnitName || businessUnitName(right.businessUnitId)));
-    const businessUnitMode = isModernizedBusinessUnitsEnabled(string(organizations[0] ?? {}, "orgdborgsettings")) ? "modernized" : "traditional";
-    return { teams: toTargets(teams, "team"), users: toTargets(users, "user"), roles: mappedRoles, businessUnits: mappedBusinessUnits, assignments: [...assignments(teamAssignments, "teamid"), ...assignments(userAssignments, "systemuserid")], businessUnitMode };
+    return {
+        teams: teams
+            .map((row): Target => ({
+                ...listed(row, "teamid", "name"),
+                type: "team",
+                teamType: formatted(row, "teamtype"),
+                isAgentTeam: text(row, "description").toLowerCase().includes("power virtual agents"),
+                isDisabled: false,
+            }))
+            .sort(byName),
+        users: users.map((row): Target => ({ ...listed(row, "systemuserid", "fullname"), type: "user", teamType: "", isAgentTeam: false, isDisabled: flag(row, "isdisabled") })).sort(byName),
+        roles: roles.map((row): SecurityRole => ({ ...listed(row, "roleid", "name"), rootRoleId: id(row, "_parentrootroleid_value") || id(row, "roleid") })).sort(byName),
+        businessUnitMode,
+    };
 }
 
-/** Applies already-previewed role associations one at a time, preserving a precise failure boundary. */
-export async function applyRoleChangeOperations(operations: RoleChangeOperation[], onProgress?: (completed: number, total: number) => void, signal?: AbortSignal): Promise<RoleChangeResult[]> {
-    let completed = 0;
-    const results: RoleChangeResult[] = [];
-    for (const operation of operations) {
-        if (signal?.aborted) throw new RoleChangeCancelledError();
-        const entity = operation.target.type === "team" ? "team" : "systemuser";
-        const relationship = operation.target.type === "team" ? "teamroles_association" : "systemuserroles_association";
-        try {
-            if (operation.action === "add") {
-                try {
-                    await window.dataverseAPI.associate(entity, operation.target.id, relationship, "role", operation.role.id);
-                    results.push({ operation, outcome: "applied", role: operation.role });
-                } catch (cause) {
-                    if (!operation.fallbackRole) throw cause;
-                    await window.dataverseAPI.associate(entity, operation.target.id, relationship, "role", operation.fallbackRole.id);
-                    results.push({ operation, outcome: "applied-with-fallback", role: operation.fallbackRole, message: "Applied using the target business unit role copy." });
-                }
-            } else {
-                await window.dataverseAPI.disassociate(entity, operation.target.id, relationship, operation.role.id);
-                results.push({ operation, outcome: "applied", role: operation.role });
-            }
-        } catch (cause) {
-            const dataverseMessage = cause instanceof Error ? cause.message : "Unknown Dataverse error";
-            results.push({ operation, outcome: "failed", role: operation.role, message: operation.fallbackUnavailableReason ? `${operation.fallbackUnavailableReason} Exact association failed: ${dataverseMessage}` : dataverseMessage });
-        }
-        completed += 1;
-        onProgress?.(completed, operations.length);
+/** Reads the roles each target holds directly, right before a change is planned. onProgress can throw to stop it. */
+export async function loadHeldRoles(type: TargetType, targetIds: string[], onProgress?: (done: number) => void): Promise<HeldRoles> {
+    const [set, column] = type === "team" ? ["teamrolescollection", "teamid"] : ["systemuserrolescollection", "systemuserid"];
+    const held: HeldRoles = new Map(targetIds.map((targetId) => [targetId, new Set()]));
+    const batches: string[][] = [];
+    for (let start = 0; start < targetIds.length; start += TARGETS_PER_REQUEST) batches.push(targetIds.slice(start, start + TARGETS_PER_REQUEST));
+
+    for (let start = 0; start < batches.length; start += PARALLEL) {
+        const pages = await Promise.all(
+            batches.slice(start, start + PARALLEL).map((batch) => queryAll(`${set}?$select=${column},roleid&$filter=${batch.map((targetId) => `${column} eq ${targetId}`).join(" or ")}`)),
+        );
+        for (const row of pages.flat()) held.get(id(row, column))?.add(id(row, "roleid"));
+        onProgress?.(Math.min((start + PARALLEL) * TARGETS_PER_REQUEST, targetIds.length));
     }
-    return results;
+    return held;
+}
+
+export interface ChangeResult {
+    operation: Operation;
+    /** What went wrong. Not set if the change went through. */
+    error?: string;
+    /** Set with error: nobody knows whether the change was saved. */
+    isUnknown?: boolean;
+}
+
+export interface ChangeLog {
+    results: ChangeResult[];
+    /** Why the run ended early. Changes made until then stay. */
+    stopped?: string;
+}
+
+interface ApplyOptions {
+    /** Throws when it is no longer safe to write, such as after a connection change. */
+    checkBeforeWrite: () => Promise<void>;
+    /** Asked after every write: false if the connection was switched while the write was on its way. */
+    isValid: () => boolean;
+    onProgress?: (completed: number) => void;
+    signal?: AbortSignal;
+}
+
+/** Applies planned changes one at a time, so each has its own result. One failure doesn't stop the rest. */
+export async function applyOperations(operations: Operation[], { checkBeforeWrite, isValid, onProgress, signal }: ApplyOptions): Promise<ChangeLog> {
+    const results: ChangeResult[] = [];
+    for (const operation of operations) {
+        if (signal?.aborted) return { results, stopped: "You stopped it." };
+        try {
+            await checkBeforeWrite();
+        } catch (cause) {
+            return { results, stopped: message(cause) };
+        }
+        const { action, target, role } = operation;
+        const stopped = `Stopped, because the connection was switched. Please check ${target.name} and the role ${role.name} in both environments.`;
+        const failure = await write(operation).then(() => undefined, (cause) => ({ cause }));
+        // The host picks the connection when it handles a request, so a switch at that very moment can
+        // send the write to the other environment. That can't be prevented from here, only noticed.
+        if (!isValid()) {
+            results.push({ operation, error: "The connection was switched while this was being sent. It may have reached the other environment.", isUnknown: true });
+            return { results, stopped };
+        }
+        // The answer can get lost after Dataverse has saved the change, so look before calling it an error.
+        // Only a role that is there proves anything: one that is missing can also be hidden from this user.
+        const isThere = failure && action === "add" && (await holds(operation));
+        // Without a valid connection the look may have seen the other environment, so it says nothing.
+        if (!failure || (isThere && isValid())) results.push({ operation });
+        else if (isRefusal(failure.cause)) results.push({ operation, error: message(failure.cause) });
+        else results.push({ operation, error: withDoubt(failure.cause), isUnknown: true });
+        if (!isValid()) return { results, stopped };
+        onProgress?.(results.length);
+    }
+    return { results };
+}
+
+/** Whether the target has the role now. False if that can't be read. */
+async function holds({ target, role }: Operation): Promise<boolean> {
+    const held = await loadHeldRoles(target.type, [target.id]).catch(() => undefined);
+    return Boolean(held?.get(target.id)?.has(role.id));
+}
+
+function write({ action, target, role }: Operation): Promise<void> {
+    const [entity, relationship] = target.type === "team" ? ["team", "teamroles_association"] : ["systemuser", "systemuserroles_association"];
+    return action === "add" ? window.dataverseAPI.associate(entity, target.id, relationship, "role", role.id) : window.dataverseAPI.disassociate(entity, target.id, relationship, role.id);
 }

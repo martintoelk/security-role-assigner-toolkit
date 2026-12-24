@@ -1,8 +1,8 @@
 {
     "name": "@martintoelk/bu-security-role-assigner",
-    "version": "1.0.3",
-    "displayName": "BU Security Role Assigner",
-    "description": "Safely preview and assign Dataverse security roles by business unit.",
+    "version": "1.1.0",
+    "displayName": "Modernized BU Security Role Assigner",
+    "description": "Built for modernized business units (matrix data access): assign the security role from exactly the business unit you pick, to many users or teams at once. Shows every change before it runs. Classic business units work too.",
     "type": "module",
     "main": "index.html",
     "author": "Martin Tölk",
@@ -26,11 +26,11 @@
     },
     "icon": "icons/role-shield.svg",
     "features": {
-        "multiConnection": "none",
+        "connections": 1,
         "minAPI": "1.2.0"
     },
     "engines": {
-        "node": ">=18.0.0"
+        "node": ">=22.12.0"
     },
     "scripts": {
         "build": "tsc && vite build",
@@ -51,16 +51,20 @@
         "react-dom": "^18.3.1"
     },
     "devDependencies": {
-        "@pptb/types": "^1.2.0",
+        "@pptb/types": "1.2.8",
         "@types/react": "^18.3.12",
         "@types/react-dom": "^18.3.1",
         "@vitejs/plugin-react": "^4.3.4",
+        "jsdom": "^31.3.0",
         "typescript": "^5.6.3",
         "vite": "^7.1.11",
-        "vitest": "^2.1.9"
+        "vitest": "^5.1.2"
     },
     "files": [
         "dist",
         "npm-shrinkwrap.json"
-    ]
+    ],
+    "overrides": {
+        "tar": "^8.1.12"
+    }
 }

@@ -6,7 +6,7 @@ const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.
 describe("PPTB package manifest", () => {
     it("declares the approved public tool identity", () => {
         expect(manifest.name).toBe("@martintoelk/bu-security-role-assigner");
-        expect(manifest.version).toBe("1.0.3");
+        expect(manifest.version).toBe("1.1.0");
         expect(manifest.main).toBe("index.html");
         expect(manifest.icon).toBe("icons/role-shield.svg");
         expect(manifest.license).toBe("MIT");
@@ -14,6 +14,6 @@ describe("PPTB package manifest", () => {
         expect(manifest.readme).toBe("https://raw.githubusercontent.com/martintoelk/security-role-assigner-toolkit/master/README.md");
         expect(manifest.configurations.repository).toBe("https://github.com/martintoelk/security-role-assigner-toolkit");
         expect(manifest.configurations.readmeUrl).toBe("https://raw.githubusercontent.com/martintoelk/security-role-assigner-toolkit/master/README.md");
-        expect(manifest.features).toEqual({ multiConnection: "none", minAPI: "1.2.0" });
+        expect(manifest.features).toEqual({ connections: 1, minAPI: "1.2.0" });
     });
 });

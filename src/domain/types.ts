@@ -1,10 +1,41 @@
 export type TargetType = "team" | "user";
 export type ChangeAction = "add" | "remove";
-export type BusinessUnitMode = "modernized" | "traditional";
+export type BusinessUnitMode = "modernized" | "classic" | "unknown";
 
-export interface Target { id: string; name: string; businessUnitId: string; businessUnitName?: string; type: TargetType; teamType?: string; isDisabled?: boolean; }
-export interface SecurityRole { id: string; rootRoleId: string; name: string; businessUnitId: string; businessUnitName?: string; }
-export interface RoleAssignment { targetId: string; roleId: string; }
-export interface RoleData { teams: Target[]; users: Target[]; roles: SecurityRole[]; assignments: RoleAssignment[]; businessUnits: { id: string; name: string }[]; businessUnitMode: BusinessUnitMode; }
+interface Listed {
+    id: string;
+    name: string;
+    businessUnitId: string;
+    businessUnitName: string;
+}
 
-export function targetsFor(data: RoleData, type: TargetType): Target[] { return type === "team" ? data.teams : data.users; }
+/** A team or user that can hold security roles. */
+export interface Target extends Listed {
+    type: TargetType;
+    teamType: string;
+    /** Infrastructure team of a Copilot Studio agent. */
+    isAgentTeam: boolean;
+    isDisabled: boolean;
+}
+
+export interface SecurityRole extends Listed {
+    /** The same for every business-unit copy of a role. */
+    rootRoleId: string;
+}
+
+export interface RoleData {
+    teams: Target[];
+    users: Target[];
+    roles: SecurityRole[];
+    businessUnitMode: BusinessUnitMode;
+}
+
+/** Role ids per target id. */
+export type HeldRoles = Map<string, Set<string>>;
+
+/** Classic business units give every business unit a copy of each role. Shows each role once, as its root copy. */
+export function onePerRole(roles: SecurityRole[]): SecurityRole[] {
+    const byRoot = new Map<string, SecurityRole>();
+    for (const role of roles) if (!byRoot.has(role.rootRoleId) || role.id === role.rootRoleId) byRoot.set(role.rootRoleId, role);
+    return [...byRoot.values()].sort((left, right) => left.name.localeCompare(right.name));
+}
