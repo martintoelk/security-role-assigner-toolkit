@@ -28,6 +28,10 @@ export interface RoleData {
     users: Target[];
     roles: SecurityRole[];
     businessUnitMode: BusinessUnitMode;
+    /** What every team and user holds directly. */
+    held: HeldRoles;
+    /** How many people are in each team. Not set if that can't be read. */
+    members?: Map<string, number>;
 }
 
 /** Role ids per target id. */

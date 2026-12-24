@@ -1,13 +1,23 @@
-import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from "@fluentui/react-components";
 import { useState } from "react";
-import type { Connection } from "./useHost";
+import { DialogFrame, Lines, Message, type Connection, type Line, type Tone } from "./Frame";
+
+// What happened. Same file in every web tool: change it in the design, not here.
 
 export interface Summary {
     title: string;
-    /** Name of the environment that was changed. The tool can be connected to another one by now. */
-    environment: string;
     text: string;
-    sections: { title: string; lines: string[] }[];
+    /** done only if everything was saved. warning: stopped, or not known. error: something failed. */
+    tone: Exclude<Tone, "info">;
+    /** The tone marks the head of a section that needs attention. */
+    sections: { title: string; lines: Line[]; tone?: Tone }[];
+}
+
+/** A result on screen. Its connection is the one that was changed. The tool can be connected to another one by now. */
+export interface Result {
+    summary: Summary;
+    connection: Connection;
+    when: string;
+    isOpen: boolean;
 }
 
 /** A plain sentence in front of the error that admins meet most. */
@@ -19,69 +29,57 @@ export function explain(error: string): string {
     return `${error.slice(0, code)}You don't have the privilege for this (${privilege}). Dataverse says: ${error.slice(code)}`;
 }
 
-export const asText = ({ title, environment, text, sections }: Summary, when: string): string =>
-    [title, `Environment: ${environment}`, when, text, ...sections.flatMap((section) => ["", `${section.title}:`, ...section.lines.map((line) => `- ${line}`)])].join("\n");
+export const asText = ({ summary: { title, text, sections }, connection, when }: Omit<Result, "isOpen">): string =>
+    [title, `Environment: ${connection.name}`, when, text, ...sections.flatMap((section) => ["", `${section.title}:`, ...section.lines.map((line) => `- ${typeof line === "string" ? line : line.text}`)])].join("\n");
 
-/**
- * A ref for the Cancel button of a confirmation, so that Enter changes nothing. Fluent itself focuses
- * the first control of a dialog, which is why this waits for a moment.
- */
-export const focusFirst = (button: HTMLElement | null) => void (button && setTimeout(() => button.focus()));
-
-export function Lines({ lines }: { lines: string[] }) {
-    return (
-        <ul>
-            {lines.map((line, index) => (
-                <li key={index}>{line}</li>
-            ))}
-        </ul>
-    );
-}
-
-/** The environment a change goes to, for the top of its confirmation. */
-export function Target({ connection: { name, environment, url } }: { connection: Connection }) {
-    return (
-        <p className={environment === "Production" ? "target production" : "target"}>
-            Environment: <strong>{name}</strong> ({environment})<br />
-            {url}
-        </p>
-    );
-}
-
-/** An alert without onOpenChange, so that neither Escape nor a click beside it can throw the result away. */
-export function ResultDialog({ summary, when, onClose }: { summary: Summary; when: string; onClose: () => void }) {
+/** Neither Escape nor a click beside it can throw the result away. */
+export function ResultDialog({ result, onClose }: { result: Result; onClose: () => void }) {
     const [copied, setCopied] = useState("");
     const copy = () =>
-        window.toolboxAPI.utils.copyToClipboard(asText(summary, when)).then(
+        window.toolboxAPI.utils.copyToClipboard(asText(result)).then(
             () => setCopied("Copied."),
             () => setCopied("Could not copy. Mark the text and press Ctrl+C."),
         );
+    const { summary, connection } = result;
     return (
-        <Dialog open modalType="alert">
-            <DialogSurface>
-                <DialogBody>
-                    <DialogTitle>{summary.title}</DialogTitle>
-                    <DialogContent className="details" tabIndex={0} role="region" aria-label="Result">
-                        <p>
-                            Environment: <strong>{summary.environment}</strong>
-                        </p>
-                        <p>{summary.text}</p>
-                        {summary.sections.map((section) => (
-                            <div key={section.title}>
-                                <strong>{section.title}:</strong>
-                                <Lines lines={section.lines} />
-                            </div>
-                        ))}
-                    </DialogContent>
-                    {copied && <p role="status">{copied}</p>}
-                    <DialogActions>
-                        <Button onClick={() => void copy()}>Copy</Button>
-                        <Button appearance="primary" ref={focusFirst} onClick={onClose}>
-                            Close
-                        </Button>
-                    </DialogActions>
-                </DialogBody>
-            </DialogSurface>
-        </Dialog>
+        <DialogFrame
+            title={summary.title}
+            connection={connection}
+            label="Result"
+            status={copied}
+            buttons={
+                <>
+                    <button type="button" className="btn" onClick={() => void copy()}>
+                        Copy
+                    </button>
+                    <button type="button" className="btn dark" onClick={onClose}>
+                        Close
+                    </button>
+                </>
+            }
+        >
+            <p>{summary.text}</p>
+            {summary.sections.map((section) => (
+                <div key={section.title}>
+                    <p className={section.tone ? `part ${section.tone}` : "part"}>{section.title}</p>
+                    <Lines lines={section.lines} />
+                </div>
+            ))}
+        </DialogFrame>
+    );
+}
+
+/**
+ * What stays on screen after a result is closed: what happened and where, until the next change or load.
+ * One closing Enter must not make a failure look like a success. It takes the place of a "Last result" button.
+ */
+export function ResultLine({ result, onShow }: { result: Result; onShow: (button: HTMLButtonElement) => void }) {
+    return (
+        <Message tone={result.summary.tone} key={result.when}>
+            {result.summary.text} {result.connection.name}, {result.when}.
+            <button type="button" className="link" onClick={(event) => onShow(event.currentTarget)}>
+                Show result
+            </button>
+        </Message>
     );
 }

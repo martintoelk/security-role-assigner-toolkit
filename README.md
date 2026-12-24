@@ -4,60 +4,61 @@ A [Power Platform ToolBox](https://www.powerplatformtoolbox.com) tool to add or 
 security roles on **teams** or **users** in bulk. It is made for **modernized business units**, where a team
 or user can hold roles from any business unit, and also works with classic business units.
 
-- **Left:** security roles with their business unit. **Right:** teams or users.
-- Check rows on both sides, then **Add roles** or **Remove roles**.
-- The environment is always shown at the top, and marked if it is a production environment.
-- Before any change, a dialog names the environment, counts what will really change, warns about what is easy to
-  miss, and lists every change (up to 500).
-- A progress bar with **Stop after this change**, then the result per change (up to 500 per section): failed, not
-  known, done. **Copy** puts it on the clipboard. **Last result** opens it again until the next change.
-- **Select all** checks the rows shown, **Deselect all** clears the list. Search, click-to-sort columns,
-  Shift+click to check a range, light and dark theme.
-- **Inspect in Role Inspector** opens the checked team or user in the
+- **Pick a role on the left, then tick the teams and users on the right** that should have it. Untick to take it away.
+  The arrow at the end of a row turns it around: one team or user on the right, and all its roles to tick on the left.
+- One sentence at the top always says what will happen, and how many people get or lose something.
+- Nothing is written before **Review changes**. It reads what everybody holds at that moment, then shows every change per
+  team and user, what stays, and the environment. Changes that somebody else has made meanwhile are never undone.
+- Ctrl or Shift picks several at once. **Same roles as…** gives a team or user the roles of another one.
+- The environment is always shown at the top, with a red band and a red button if it is a production environment.
+- A progress bar with the current change and **Stop after this change**. If all went well, one line says so. Otherwise the
+  result opens: failed, not known, done (up to 500 per section). **Copy** puts it on the clipboard. What failed or was not
+  attempted stays as a change to review.
+- Search, filter by business unit, click-to-sort columns, light and dark theme. Everything works with the keyboard:
+  Ctrl+K finds any role, team or user, F6 moves between the lists, Space ticks, Ctrl+Enter reviews.
+- **Inspect** opens the picked team or user in the
   [Modernized BU Security Role Inspector](https://github.com/martintoelk/user-team-role-inspector-toolkit), if installed.
-- **Roles from the Role Inspector:** its button **Give these roles to others...** checks the roles of a user or team here.
-  You then check who gets them. If something is checked already, the tool asks before it replaces that. Nothing changes
-  before you confirm, and roles from another environment are refused.
+- **Roles from the Role Inspector:** its button **Give the direct roles to others** picks the roles of a user or team here.
+  You then tick who gets them. Changes that you have not applied yet stay. Roles from another environment are refused.
 
 ## What this tool changes
 
-| Button | Change in Dataverse |
+| Change | In Dataverse |
 |---|---|
-| Add roles to team(s) | Links roles to teams (`teamroles_association`) |
-| Add roles to user(s) | Links roles to users (`systemuserroles_association`) |
-| Remove roles from team(s) / user(s) | Removes those links |
+| A tick for a team | Links the role to the team (`teamroles_association`) |
+| A tick for a user | Links the role to the user (`systemuserroles_association`) |
+| A tick taken away | Removes that link |
 
 Nothing else is written. It never creates, edits or deletes a role, team or user, and loading only reads.
-There is **no undo button**. **Save current roles** in the confirmation writes the present roles of the checked
-teams or users to a JSON file first.
+There is **no undo button**. **Save current roles** in the review writes the present roles of the changed
+teams and users to a JSON file first.
 
 ## Business units
 
 The mode is read from the environment and shown at the top.
 
-- **Modernized:** the exact role you check is added, with its business unit.
-- **Classic:** each role is shown once, and the copy in the target's own business unit is added. Removing
-  takes away every copy of the role. The confirmation names the business unit of each copy.
-- **Unknown:** the setting could not be read. Every copy is shown, and exactly the one you check is added. If
-  Dataverse refuses it, the result names the copy from the target's own business unit, so you can check that one.
-
-**Also remove copies from other business units** widens a removal to the copies of the checked roles that you did not
-check. The confirmation counts and marks them. It is always on with classic business units.
+- **Modernized:** a role is shown once. **Gets it from** says from which business unit a team or user has it, and opens a
+  list to pick others, also several. A new tick starts with the own business unit of the team or user.
+- **Classic:** a role always comes from the own business unit, so there is nothing to pick. Taking a role away removes every
+  copy of it.
+- **Unknown:** the setting could not be read. Business units can be picked, and the review says that Dataverse may refuse
+  another one than the own.
 
 ## How it differs from similar tools
 
 Security Roles Explorer also assigns roles to teams, using the copy from the team's own business unit. This tool
-assigns the exact copy you pick, from any business unit, to many teams or users at once.
+gives a role from any business unit that you pick, to many teams and users at once.
 
 ## Good to know
 
-- **Ignore Agent Teams** is on by default. It hides teams whose description contains "power virtual agents".
+- **Ignore agent teams** is on by default. It hides teams whose description contains "power virtual agents".
 - Access teams can't hold security roles, so they are not listed.
 - Disabled users can get a role. The tool warns you before and after.
-- Rows hidden by the search stay checked. A line below the buttons and the confirmation count them.
-- If you switch the connection, the lists and checks are cleared. Nothing is written until you click
-  **Load / Refresh** again.
-- Your own privileges apply. If Dataverse refuses a change, its reason is in the result.
+- Loading reads all role assignments and team memberships. If the memberships can't be read, the head counts are left out.
+- If you switch the connection, the lists and changes are cleared. Nothing is written until you click
+  **Load / Refresh** again. A refresh of the same environment keeps your changes.
+- Your own privileges apply: to read teams, users and roles, and to assign roles. If Dataverse refuses a change, its reason is
+  in the result.
 
 ## Install
 
