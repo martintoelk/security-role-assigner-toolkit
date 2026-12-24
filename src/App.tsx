@@ -277,7 +277,7 @@ export default function App() {
 
     return (
         <div className="mirror">
-            <Header title="Role Assigner" connection={connection} isEmpty={!data} onLoad={() => void load()}>
+            <Header title="Modernized BU Security Role Assigner" connection={connection} isEmpty={!data} onLoad={() => void load()}>
                 {data && (
                     <>
                         <span className="muted" title={isClassic ? "A team or user can only have roles from its own business unit." : "A team or user can have the same role from several business units. The business unit decides whose data it opens."}>
