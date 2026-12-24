@@ -21,8 +21,11 @@ const listed = (row: Row, key: string, name: string) => ({
 export async function loadBusinessUnitMode(): Promise<BusinessUnitMode> {
     try {
         const [organization] = await queryAll("organizations?$select=orgdborgsettings");
-        if (!organization) return "unknown";
-        return /<EnableOwnershipAcrossBusinessUnits[^>]*>\s*(true|1)\s*</i.test(text(organization, "orgdborgsettings")) ? "modernized" : "classic";
+        const settings = organization ? text(organization, "orgdborgsettings") : "";
+        // Dataverse may leave out the value instead of refusing when the user may not read it. Calling
+        // that classic would add and remove copies that nobody picked.
+        if (!settings.trim()) return "unknown";
+        return /<EnableOwnershipAcrossBusinessUnits[^>]*>\s*(true|1)\s*</i.test(settings) ? "modernized" : "classic";
     } catch {
         return "unknown";
     }
