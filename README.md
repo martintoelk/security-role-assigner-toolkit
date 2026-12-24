@@ -15,6 +15,9 @@ or user can hold roles from any business unit, and also works with classic busin
   Shift+click to check a range, light and dark theme.
 - **Inspect in Role Inspector** opens the checked team or user in the
   [Modernized BU Security Role Inspector](https://github.com/martintoelk/user-team-role-inspector-toolkit), if installed.
+- **Roles from the Role Inspector:** its button **Give these roles to others...** checks the roles of a user or team here.
+  You then check who gets them. If something is checked already, the tool asks before it replaces that. Nothing changes
+  before you confirm, and roles from another environment are refused.
 
 ## What this tool changes
 

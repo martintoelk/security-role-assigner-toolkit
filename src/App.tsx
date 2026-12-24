@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { applyOperations, loadHeldRoles, loadRoleData } from "./data/dataverse";
 import { message } from "./data/query";
 import { planChanges, type Plan } from "./domain/plan";
+import { parseTakeOver, rowsFor, type TakeOver } from "./domain/takeOver";
 import { onePerRole, type BusinessUnitMode, type ChangeAction, type HeldRoles, type RoleData, type SecurityRole, type Target, type TargetType } from "./domain/types";
 import { openInInspector } from "./ui/inspector";
 import { confirmation, hiddenText, nothingToChange, summarize, type Confirmation } from "./ui/messages";
@@ -61,6 +62,8 @@ const toggled = (current: ReadonlySet<string>, ids: string[], checked: boolean):
     ids.forEach((id) => (checked ? next.add(id) : next.delete(id)));
     return next;
 };
+const countOf = (count: number, noun: string) => `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
+const notFound = (missing: number) => (missing === 1 ? "1 more role was sent, but not found here. Click Load / Refresh if it is new." : `${missing.toLocaleString()} more roles were sent, but not found here. Click Load / Refresh if they are new.`);
 const timeLeft = ({ completed, total, startedAt }: Progress) => {
     const seconds = Math.ceil(((Date.now() - startedAt) / completed) * (total - completed) / 1000);
     return seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
@@ -83,6 +86,9 @@ export default function App() {
     /** The latest result, and whether it is on screen. It can be opened again until the next change or switch. */
     const [result, setResult] = useState<{ summary: Summary; when: string; isOpen: boolean }>();
     const [backup, setBackup] = useState("");
+    /** Roles the Role Inspector has sent. They wait until the lists are there and nothing else is going on. */
+    const [takeOver, setTakeOver] = useState<TakeOver>();
+    const [notice, setNotice] = useState("");
     const cancel = useRef<AbortController>();
     const main = useRef<HTMLElement>(null);
     const actionButton = useRef<HTMLButtonElement | null>(null);
@@ -156,13 +162,57 @@ export default function App() {
             setCheckedRoleIds(NONE);
             setCheckedTargetIds(NONE);
             setBackup("");
+            setNotice("");
         });
+
+    const received = (sent?: TakeOver) => {
+        if (!sent) return;
+        setTakeOver(sent);
+        // Does nothing while something else runs. Then the roles wait for it, or for the user's own click.
+        if (session.phase !== "ready") void load();
+    };
+    const latestReceived = useRef(received);
+    latestReceived.current = received;
+    useEffect(() => {
+        // Older ToolBox versions have no tool-to-tool launch.
+        void window.toolboxAPI.invocation?.getLaunchContext().then((context) => latestReceived.current(parseTakeOver(context)), () => undefined);
+    }, []);
+
+    const offer = useMemo(() => {
+        if (!takeOver || !data || busy || pending || result?.isOpen) return undefined;
+        const owner = (takeOver.type === "user" ? data.users : data.teams).find((target) => target.id === takeOver.id);
+        return { ...takeOver, ...rowsFor(takeOver.roleIds, data.roles, isClassic), from: owner?.name ?? `a ${takeOver.type} that is not in the list`, isSameEnvironment: takeOver.url === data.connection.url };
+    }, [takeOver, data, isClassic, busy, pending, result]);
+    const isRefused = offer && (!offer.isSameEnvironment || offer.rows.length === 0);
+    const hasChecked = checkedRoleIds.size + checkedTargetIds.size > 0;
+
+    /** Only checks the roles. Who gets them, and whether they are added at all, stays with the user. */
+    const accept = ({ type, rows, missing, from }: NonNullable<typeof offer>) => {
+        setTakeOver(undefined);
+        setCheckedRoleIds(new Set(rows.map((role) => role.id)));
+        setCheckedTargetIds(NONE);
+        setRoleFilter("");
+        setTargetFilter("");
+        setType(type);
+        setBackup("");
+        setError("");
+        const [is, them] = rows.length === 1 ? ["is", "it"] : ["are", "them"];
+        setNotice(`${countOf(rows.length, "role")} of ${from} ${is} checked. Nothing was changed. Now check the ${type}s that should get ${them}, and click "Add roles to ${type}(s)".${missing ? ` ${notFound(missing)}` : ""}`);
+    };
+
+    useEffect(() => {
+        if (!offer) return;
+        if (!isRefused) return hasChecked ? undefined : accept(offer);
+        setTakeOver(undefined);
+        setError(offer.isSameEnvironment ? `No roles taken over: none of the roles of ${offer.from} was found here.` : `No roles taken over: they are from ${offer.url}, and this tool is connected to ${data?.connection.name}.`);
+    }, [offer]);
 
     /** Reads what the checked rows hold right now, then shows every change for confirmation. */
     const ask = (action: ChangeAction, button: HTMLButtonElement) => {
         if (!data) return;
         actionButton.current = button;
         setBackup("");
+        setNotice("");
         if (checkedTargets.length === 0 || checkedRoles.length === 0) return setError(`Check at least one ${type} and one role.`);
         void run("read", "Reading current roles...", "Could not prepare the change", async (job, progress) => {
             await job.verify();
@@ -231,7 +281,7 @@ export default function App() {
     const inspect = () => {
         if (checkedTargets.length !== 1) return setError(`Check exactly one ${type} to inspect.`);
         setError("");
-        openInInspector(checkedTargets[0]).catch((cause) => setError(message(cause)));
+        openInInspector(checkedTargets[0]).then((sent) => latestReceived.current(sent)).catch((cause) => setError(message(cause)));
     };
 
     const idle = Boolean(data) && !busy;
@@ -265,6 +315,7 @@ export default function App() {
                 )}
                 {/* A switch closes the confirmation, and with it the place where this is shown otherwise. */}
                 {backup && !pending && <p className="notice" role="status">{backup}</p>}
+                {notice && data && <p className="notice" role="status">{notice}</p>}
                 {data?.businessUnitMode === "modernized" && <p className="hint">The same role is listed once per business unit. The business unit decides whose data it opens.</p>}
 
                 <div className="columns">
@@ -399,6 +450,34 @@ export default function App() {
                                 </Button>
                                 <Button appearance="primary" className={pending.action === "add" ? undefined : "danger"} disabled={Boolean(busy)} onClick={() => apply(pending)}>
                                     {pending.action === "add" ? "Add roles" : "Remove roles"}
+                                </Button>
+                            </DialogActions>
+                        </DialogBody>
+                    </DialogSurface>
+                </Dialog>
+            )}
+
+            {/* Rows checked earlier count too, even if the search hides them, so they are never mixed with these. */}
+            {offer && !isRefused && hasChecked && (
+                <Dialog open onOpenChange={() => setTakeOver(undefined)}>
+                    <DialogSurface>
+                        <DialogBody>
+                            <DialogTitle>
+                                Replace what is checked now with {countOf(offer.rows.length, "role")} of {offer.from}?
+                            </DialogTitle>
+                            <DialogContent className="details" tabIndex={0} role="region" aria-label="Roles to take over">
+                                <ChangeTarget connection={data!.connection} />
+                                <p>All rows that are checked now, also hidden ones, are unchecked.</p>
+                                {offer.missing > 0 && <p>{notFound(offer.missing)}</p>}
+                                <strong>Roles:</strong>
+                                <Lines lines={offer.rows.map((role) => (isClassic ? role.name : `${role.name} (${role.businessUnitName})`))} />
+                            </DialogContent>
+                            <DialogActions>
+                                <Button ref={focusFirst} onClick={() => setTakeOver(undefined)}>
+                                    Cancel
+                                </Button>
+                                <Button appearance="primary" onClick={() => accept(offer)}>
+                                    Replace
                                 </Button>
                             </DialogActions>
                         </DialogBody>

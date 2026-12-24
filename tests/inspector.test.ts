@@ -11,7 +11,7 @@ describe("openInInspector", () => {
         new FakeHost().install({ invocation: { launchTool } });
         await openInInspector(team);
         await openInInspector({ ...team, type: "user" });
-        expect(launchTool).toHaveBeenNthCalledWith(1, "@martintoelk/user-team-role-inspector", { entity: "team", id: team.id, name: "Sales Team" }, { noReturn: true });
+        expect(launchTool).toHaveBeenNthCalledWith(1, "@martintoelk/user-team-role-inspector", { entity: "team", id: team.id, name: "Sales Team", takesRoles: true }, { noReturn: true });
         expect(launchTool.mock.calls[1][1].entity).toBe("systemuser");
     });
 
@@ -20,7 +20,7 @@ describe("openInInspector", () => {
         host.install();
         await expect(openInInspector(team)).rejects.toThrow("Update ToolBox");
         host.install({ invocation: { launchTool: vi.fn().mockRejectedValue(new Error("Tool not found: @martintoelk/user-team-role-inspector")) } });
-        await expect(openInInspector(team)).rejects.toThrow("is not installed");
+        await expect(openInInspector(team)).rejects.toThrow("did not find");
         host.install({ invocation: { launchTool: vi.fn().mockRejectedValue(new Error("A callee invocation is already in progress")) } });
         await expect(openInInspector(team)).rejects.toThrow("already open");
     });

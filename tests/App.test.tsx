@@ -347,3 +347,112 @@ it("says next to the buttons how many checked rows the search hides", async () =
     await click("Add roles to team(s)");
     expect(document.querySelector("[role=dialog]")!.textContent).toContain("1 checked row is hidden by the search. It is included.");
 });
+
+/** The Role Inspector sends the roles of a record, either when it opens this tool or as the answer to Inspect. */
+const send = (roleIds: number[], extra: object = {}) => ({ entity: "team", id: guid(1), roleIds: roleIds.map(guid), url: "https://a", ...extra });
+const openWith = async (context: unknown, answer?: Promise<unknown>) => {
+    await act(async () => root.unmount());
+    Object.assign(window.toolboxAPI, { invocation: { getLaunchContext: async () => context, launchTool: () => answer } });
+    root = createRoot(document.getElementById("root")!);
+    await act(async () => root.render(<App />));
+    await settle();
+};
+const checked = () => [...document.querySelectorAll("[role=option][aria-selected=true]")].map((row) => row.textContent);
+
+it("loads and checks the roles that the Role Inspector opened it with, and changes nothing", async () => {
+    await openWith(send([10, 77]));
+    expect(checked()).toHaveLength(1);
+    expect(checked()[0]).toContain("Salesperson");
+    expect(page()).toContain('1 role of First team of a is checked. Nothing was changed. Now check the teams that should get it, and click "Add roles to team(s)". 1 more role was sent, but not found here.');
+    expect(environments.a.writes).toEqual([]);
+    await click("Second team of a");
+    await click("Add roles to team(s)");
+    await press("[role=dialog] button", "Add roles");
+    expect(environments.a.writes).toHaveLength(1);
+});
+
+it("shows the kind of record the roles are from", async () => {
+    environments.a.sets.systemusers = [{ systemuserid: guid(5), fullname: "Anna", isdisabled: false, ...businessUnit(90, "Sales") }];
+    await openWith(send([10], { entity: "systemuser", id: guid(5) }));
+    expect(page()).toContain("1 role of Anna is checked.");
+    expect(page()).toContain("Add roles to user(s)");
+});
+
+it("takes no roles from another environment, or that it can't find", async () => {
+    await openWith(send([10], { url: "https://b" }));
+    expect(checked()).toEqual([]);
+    expect(page()).toContain("No roles taken over: they are from https://b, and this tool is connected to Env a.");
+    await openWith(send([77]));
+    expect(page()).toContain("No roles taken over: none of the roles of First team of a was found here.");
+});
+
+it("keeps the roles for the next load when the first one fails", async () => {
+    environments.a.denied = ["roles"];
+    await openWith(send([10]));
+    expect(page()).toContain("Load failed");
+    environments.a.denied = [];
+    await click("Load / Refresh");
+    expect(checked()).toHaveLength(1);
+});
+
+it("asks before it replaces what is checked, also when the answer comes from Inspect", async () => {
+    environments.a.sets.roles.push({ roleid: guid(11), name: "Support", ...businessUnit(90, "Sales") });
+    for (const [answer, names] of [["Cancel", ["First team of a", "Salesperson"]], ["Replace", ["Support"]]] as const) {
+        let release = (_: unknown) => {};
+        await openWith(null, new Promise((resolve) => (release = resolve)));
+        await click("Load / Refresh");
+        await click("First team of a");
+        await click("Salesperson");
+        await click("Inspect in Role Inspector");
+        await act(async () => release(send([11])));
+        await settle();
+        expect(document.querySelector("[role=dialog]")!.textContent).toContain("Replace what is checked now with 1 role of First team of a?");
+        await press("[role=dialog] button", answer);
+        expect(checked()).toHaveLength(names.length);
+        for (const name of names) expect(checked().join()).toContain(name);
+    }
+    expect(environments.a.writes).toEqual([]);
+});
+
+it("lets a running change finish before it takes roles over", async () => {
+    let release = (_: unknown) => {};
+    await openWith(null, new Promise((resolve) => (release = resolve)));
+    await click("Load / Refresh");
+    await click("First team of a");
+    await click("Inspect in Role Inspector");
+    await click("Salesperson");
+    await click("Add roles to team(s)");
+    let finish = () => {};
+    replace("associate", (real) => async (...args) => {
+        await new Promise<void>((resolve) => (finish = resolve));
+        return real(...args);
+    });
+    await press("[role=dialog] button", "Add roles");
+    await act(async () => release(send([10])));
+    await settle();
+    expect(page()).not.toContain("Replace what is checked");
+    await act(async () => finish());
+    await settle();
+    // The result comes first.
+    expect(page()).toContain("Added 1 of 1");
+    expect(page()).not.toContain("Replace what is checked");
+    await press("[role=alertdialog] button, [role=dialog] button", "Close");
+    expect(page()).toContain("Replace what is checked");
+});
+
+it("drops the question when the connection is switched", async () => {
+    let release = (_: unknown) => {};
+    await openWith(null, new Promise((resolve) => (release = resolve)));
+    await click("Load / Refresh");
+    await click("First team of a");
+    await click("Inspect in Role Inspector");
+    await act(async () => release(send([10])));
+    await settle();
+    expect(document.querySelector("[role=dialog]")).not.toBeNull();
+    await act(async () => switchTo("b"));
+    await settle();
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    await click("Load / Refresh");
+    expect(checked()).toEqual([]);
+    expect(page()).toContain("they are from https://a");
+});
