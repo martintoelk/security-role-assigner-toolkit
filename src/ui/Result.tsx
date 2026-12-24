@@ -1,11 +1,14 @@
 import { useState } from "react";
-import { DialogFrame, Lines } from "./Frame";
+import { DialogFrame, Lines, Message, type Line, type Tone } from "./Frame";
 import type { Connection } from "./useHost";
 
 export interface Summary {
     title: string;
     text: string;
-    sections: { title: string; lines: string[] }[];
+    /** done only if everything was saved. warning: stopped, or not known. error: something failed. */
+    tone: Exclude<Tone, "info">;
+    /** The tone marks the head of a section that needs attention. */
+    sections: { title: string; lines: Line[]; tone?: Tone }[];
 }
 
 /** A result on screen. Its connection is the one that was changed. The tool can be connected to another one by now. */
@@ -26,7 +29,7 @@ export function explain(error: string): string {
 }
 
 export const asText = ({ summary: { title, text, sections }, connection, when }: Omit<Result, "isOpen">): string =>
-    [title, `Environment: ${connection.name}`, when, text, ...sections.flatMap((section) => ["", `${section.title}:`, ...section.lines.map((line) => `- ${line}`)])].join("\n");
+    [title, `Environment: ${connection.name}`, when, text, ...sections.flatMap((section) => ["", `${section.title}:`, ...section.lines.map((line) => `- ${typeof line === "string" ? line : line.text}`)])].join("\n");
 
 /**
  * A ref for the Cancel button of a confirmation, so that Enter changes nothing. Fluent itself focuses
@@ -63,10 +66,25 @@ export function ResultDialog({ result, onClose }: { result: Result; onClose: () 
             <p>{summary.text}</p>
             {summary.sections.map((section) => (
                 <div key={section.title}>
-                    <strong>{section.title}:</strong>
+                    <p className={section.tone ? `part ${section.tone}` : "part"}>{section.title}</p>
                     <Lines lines={section.lines} />
                 </div>
             ))}
         </DialogFrame>
+    );
+}
+
+/**
+ * What stays on screen after a result is closed: what happened and where, until the next change or load.
+ * One closing Enter must not make a failure look like a success. It takes the place of a "Last result" button.
+ */
+export function ResultLine({ result, onShow }: { result: Result; onShow: (button: HTMLButtonElement) => void }) {
+    return (
+        <Message tone={result.summary.tone} key={result.when}>
+            {result.summary.text} {result.connection.name}, {result.when}.
+            <button type="button" className="btn link" onClick={(event) => onShow(event.currentTarget)}>
+                Show result
+            </button>
+        </Message>
     );
 }

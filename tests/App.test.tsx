@@ -173,7 +173,7 @@ it("stays locked while a change is on its way, and says why", async () => {
     await act(async () => switchTo("b"));
     await settle();
     expect(loadButton().disabled).toBe(true);
-    expect(document.querySelector("[role=status]")!.textContent).toContain("check both environments");
+    expect(document.querySelector(".busy [role=status]")!.textContent).toContain("check both environments");
 });
 
 /** Checks one row and one role, and asks to add the role. */
@@ -234,7 +234,7 @@ it("lets the user cancel a load or read that gets no answer, and ignores what co
         await act(async () => late.forEach((answer) => answer()));
         await settle();
         expect(document.querySelector("[role=dialog]")).toBeNull();
-        expect(document.querySelector("[role=status]")).toBeNull();
+        expect(document.querySelector(".busy [role=status]")).toBeNull();
     }
     Object.assign(window.dataverseAPI, { queryData });
     await click("Add roles to teams");
@@ -257,7 +257,8 @@ it("keeps the result on screen until it is closed", async () => {
     await settle();
     expect(page()).toContain("Added 2 of 2");
     await press("[role=alertdialog] button", "Close");
-    expect(page()).not.toContain("Added 2 of 2");
+    expect(document.querySelector("[role=alertdialog]")).toBeNull();
+    expect(document.querySelector(".message.done")!.textContent).toContain("Added 2 of 2");
 });
 
 it("says what to do when a change gets no answer, after a while or once the user cancels", async () => {
@@ -268,7 +269,7 @@ it("says what to do when a change gets no answer, after a while or once the user
         await askToAssign();
         replace("associate", () => () => new Promise(() => {}));
         await press("[role=dialog] button", "Add roles");
-        const text = () => document.querySelector("[role=status]")!.textContent;
+        const text = () => document.querySelector(".busy [role=status]")!.textContent;
         expect(text()).not.toContain("Waiting");
         if (isPatient) await act(async () => timers.at(-1)!());
         else await click("Stop after this change");
@@ -287,7 +288,7 @@ const environment = () => document.querySelector(".environment")!.textContent;
 
 it("shows the environment before anything is loaded, and marks production", async () => {
     expect(environment()).toBe("Environment: Env a");
-    expect(button("Add roles to teams")!.disabled).toBe(true);
+    expect(button("Add roles to teams")!.getAttribute("aria-disabled")).toBe("true");
     const { connections } = window.toolboxAPI;
     const real = connections.getActiveConnection;
     connections.getActiveConnection = async () => ({ ...(await real())!, environment: "Production" });
@@ -302,7 +303,7 @@ it("clears rows and checks after a switch, and says how to go on", async () => {
     await settle();
     expect(document.querySelectorAll("[role=option]")).toHaveLength(0);
     expect(page()).toContain("The connection changed to Env b. Click Load / Refresh.");
-    expect(button("Add roles to teams")!.disabled).toBe(true);
+    expect(button("Add roles to teams")!.getAttribute("aria-disabled")).toBe("true");
     // The ids are the same in both environments, so a check that stayed would show.
     await click("Load / Refresh");
     expect(document.querySelectorAll("[role=option]")).toHaveLength(3);
@@ -312,7 +313,7 @@ it("clears rows and checks after a switch, and says how to go on", async () => {
 it("explains what is missing instead of switching the buttons off", async () => {
     await click("Load / Refresh");
     await click("Add roles to teams");
-    expect(alertText()).toBe("Check at least one team and one role.");
+    expect(alertText()).toBe("Error: Check at least one team and one role.");
 });
 
 it("starts the confirmation on Cancel", async () => {
@@ -327,12 +328,12 @@ it("keeps the last result to look at and copy, until the next switch", async () 
     expect(copied).toMatch(/^Finished\nEnvironment: Env a\n.*\nAdded 2 of 2 role assignments\.\n/);
     expect(copied).toContain("- First team of a + Salesperson (Sales)");
     await press("[role=alertdialog] button", "Close");
-    await click("Last result");
+    await click("Show result");
     expect(page()).toContain("Added 2 of 2");
     await press("[role=alertdialog] button", "Close");
     await act(async () => switchTo("b"));
     await settle();
-    expect(button("Last result")).toBeUndefined();
+    expect(button("Show result")).toBeUndefined();
 });
 
 it("says in the action bar how many checked rows the search hides", async () => {

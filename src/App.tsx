@@ -1,4 +1,4 @@
-import { FluentProvider, ProgressBar, Spinner, Tab, TabList } from "@fluentui/react-components";
+import { FluentProvider, Tab, TabList } from "@fluentui/react-components";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { applyOperations, loadHeldRoles, loadRoleData } from "./data/dataverse";
 import { message } from "./data/query";
@@ -6,10 +6,10 @@ import { planChanges, type Plan } from "./domain/plan";
 import { parseTakeOver, rowsFor, type TakeOver } from "./domain/takeOver";
 import { onePerRole, type BusinessUnitMode, type ChangeAction, type HeldRoles, type RoleData, type SecurityRole, type Target, type TargetType } from "./domain/types";
 import { openInInspector } from "./ui/inspector";
-import { confirmation, hiddenText, nothingToChange, summarize, type Confirmation } from "./ui/messages";
+import { confirmation, hiddenText, nothingToChange, otherCopies, summarize, type Confirmation } from "./ui/messages";
 import { Environment } from "./ui/Environment";
-import { ActionBar, Count, DialogFrame, Lines, ListHelpers, Minus, Notes, Plus } from "./ui/Frame";
-import { focusFirst, ResultDialog, type Result } from "./ui/Result";
+import { ActionBar, BarButton, Busy, ConfirmButton, Count, DialogFrame, Lines, ListHelpers, Message, Minus, Notes, Plus, type Tone } from "./ui/Frame";
+import { focusFirst, ResultDialog, ResultLine, type Result } from "./ui/Result";
 import { SelectionList, type Column } from "./ui/SelectionList";
 import { themes } from "./ui/theme";
 import type { JobKind } from "./domain/session";
@@ -83,7 +83,10 @@ export default function App() {
     const [allBusinessUnits, setAllBusinessUnits] = useState(false);
     const [busy, setBusy] = useState("");
     const [progress, setProgress] = useState<Progress>();
-    const [error, setError] = useState("");
+    const [problem, setProblem] = useState<{ text: string; tone: Tone; key: number }>();
+    const error = problem?.tone === "error" ? problem.text : "";
+    /** Every call is a new message, so that the same sentence is announced again. */
+    const setError = (text: string, tone: Tone = "error") => setProblem((current) => (text ? { text, tone, key: (current?.key ?? 0) + 1 } : undefined));
     const [pending, setPending] = useState<Pending>();
     /** The latest result, and whether it is on screen. It can be opened again until the next change or switch. */
     const [result, setResult] = useState<Result>();
@@ -94,6 +97,7 @@ export default function App() {
     const cancel = useRef<AbortController>();
     const main = useRef<HTMLElement>(null);
     const actionButton = useRef<HTMLButtonElement | null>(null);
+    const loadButton = useRef<HTMLButtonElement>(null);
     const session = useSession();
     const connectionChanged = session.phase === "stale";
     const connection = useConnection(session.phase);
@@ -156,7 +160,7 @@ export default function App() {
 
     const load = () =>
         run("load", "Loading teams, users and security roles...", "Load failed", async (job, progress) => {
-            actionButton.current = null;
+            actionButton.current = loadButton.current;
             const connection = await job.connect();
             const loaded = await loadRoleData(progress);
             await job.verify();
@@ -211,7 +215,7 @@ export default function App() {
 
     /** Reads what the checked rows hold right now, then shows every change for confirmation. */
     const ask = (action: ChangeAction, button: HTMLButtonElement) => {
-        if (!data) return;
+        if (!data) return setError("Click Load / Refresh first.");
         actionButton.current = button;
         setBackup("");
         setNotice("");
@@ -223,7 +227,10 @@ export default function App() {
             await job.verify();
             const { businessUnitMode, connection, roles: allRoles } = data;
             const plan = planChanges({ action, allBusinessUnits, targets: checkedTargets, checkedRoles, allRoles, held, businessUnitMode });
-            if (plan.operations.length === 0) return setError(nothingToChange(plan, action, type));
+            if (plan.operations.length === 0) {
+                const others = action === "remove" ? otherCopies(checkedTargets, checkedRoles, allRoles, held) : [];
+                return setError(nothingToChange(plan, action, type, others), others.length > 0 ? "warning" : "info");
+            }
             setPending({ action, plan, held, connection, confirmation: confirmation({ action, businessUnitMode, allBusinessUnits, checkedRoles, hiddenCount, plan }) });
         });
     };
@@ -287,6 +294,7 @@ export default function App() {
     };
 
     const idle = Boolean(data) && !busy;
+    const isReady = idle && checkedRoles.length > 0 && checkedTargets.length > 0;
     const notLoaded = connectionChanged ? changedTo(connection) : "Click Load / Refresh to read the roles.";
     const headline = !data
         ? "Nothing loaded"
@@ -299,7 +307,7 @@ export default function App() {
         <FluentProvider theme={themes[theme]} className="host addon">
             <main ref={main}>
                 <div className="toolbar">
-                    <button type="button" className="btn primary" disabled={Boolean(busy)} onClick={() => void load()}>
+                    <button type="button" className="btn primary" ref={loadButton} disabled={Boolean(busy)} onClick={() => void load()}>
                         Load / Refresh
                     </button>
                     <label className="check" title="Hides the teams that Copilot Studio agents create for themselves.">
@@ -314,10 +322,19 @@ export default function App() {
                     <Environment connection={connection} />
                 </div>
 
-                {error && (
-                    <p className="message error" role="alert">
-                        {error}
-                    </p>
+                {problem && (
+                    <Message tone={problem.tone} key={problem.key}>
+                        {problem.text}
+                    </Message>
+                )}
+                {result && !result.isOpen && (
+                    <ResultLine
+                        result={result}
+                        onShow={(button) => {
+                            actionButton.current = button;
+                            setResult({ ...result, isOpen: true });
+                        }}
+                    />
                 )}
 
                 {/* The empty lists say it on screen. */}
@@ -327,8 +344,8 @@ export default function App() {
                     </p>
                 )}
                 {/* A switch closes the confirmation, and with it the place where this is shown otherwise. */}
-                {backup && !pending && <p className="message done" role="status">{backup}</p>}
-                {notice && data && <p className="message done" role="status">{notice}</p>}
+                {backup && !pending && <Message tone="done">{backup}</Message>}
+                {notice && data && <Message tone="info">{notice}</Message>}
                 {data?.businessUnitMode === "modernized" && <p className="message hint">The same role is listed once per business unit. The business unit decides whose data it opens.</p>}
 
                 <div className="columns">
@@ -368,77 +385,53 @@ export default function App() {
                 </div>
 
                 <ActionBar headline={headline} detail={detail} connection={connection}>
-                    {result && (
-                        <button
-                            type="button"
-                            className="btn quiet"
-                            onClick={(event) => {
-                                actionButton.current = event.currentTarget;
-                                setResult({ ...result, isOpen: true });
-                            }}
-                        >
-                            Last result
-                        </button>
-                    )}
                     <label className="check" title={isClassic ? "Always on with classic business units, where a row stands for the role in every business unit." : "Only for removing. The confirmation lists the copies it finds."}>
                         <input type="checkbox" checked={isClassic || allBusinessUnits} disabled={isClassic} onChange={(event) => setAllBusinessUnits(event.target.checked)} />
-                        Also remove copies from other business units
+                        {isClassic ? "Copies are always removed (classic business units)" : "Also remove copies from other business units"}
                     </label>
-                    <button type="button" className="btn" disabled={!idle} onClick={(event) => ask("remove", event.currentTarget)}>
+                    <BarButton isReady={isReady} onClick={(event) => ask("remove", event.currentTarget)}>
                         <Minus />
                         Remove roles from {type}s
-                    </button>
-                    <button type="button" className="btn" disabled={!idle} onClick={(event) => ask("add", event.currentTarget)}>
+                    </BarButton>
+                    <BarButton isReady={isReady} onClick={(event) => ask("add", event.currentTarget)}>
                         <Plus />
                         Add roles to {type}s
-                    </button>
+                    </BarButton>
                 </ActionBar>
             </main>
 
-            {busy && (
-                <div className="busy" role="status">
-                    {progress ? (
-                        <div>
-                            <strong>{busy}</strong>
-                            <BusyIn name={busyIn ?? connection?.name} />
-                            {waitingText && <p>{waitingText}</p>}
-                            <ProgressBar aria-label={busy} value={progress.completed} max={progress.total} />
-                            <p>
-                                {progress.completed} of {progress.total}
-                                {progress.completed > 0 && progress.completed < progress.total && `, about ${timeLeft(progress)} left`}
-                            </p>
-                            <button
-                                type="button"
-                                className="btn"
-                                autoFocus
-                                aria-disabled={progress.stopping}
-                                onClick={() => {
-                                    cancel.current?.abort();
-                                    setProgress({ ...progress, stopping: true });
-                                }}
-                            >
-                                {progress.stopping ? "Stopping..." : "Stop after this change"}
-                            </button>
-                        </div>
-                    ) : (
-                        <div>
-                            <Spinner label={busy} />
-                            <BusyIn name={busyIn ?? connection?.name} />
-                            {session.canCancel && (
-                                <button
-                                    type="button"
-                                    className="btn"
-                                    onClick={() => {
-                                        session.cancel();
-                                        refocus();
-                                    }}
-                                >
-                                    Cancel
-                                </button>
-                            )}
-                        </div>
-                    )}
-                </div>
+            {busy && progress && (
+                <Busy
+                    label={busy}
+                    environment={busyIn ?? connection?.name}
+                    note={waitingText}
+                    progress={{ ...progress, left: progress.completed > 0 && progress.completed < progress.total ? timeLeft(progress) : undefined }}
+                    action={{
+                        label: progress.stopping ? "Stopping..." : "Stop after this change",
+                        isWaiting: progress.stopping,
+                        onClick: () => {
+                            cancel.current?.abort();
+                            setProgress({ ...progress, stopping: true });
+                        },
+                    }}
+                />
+            )}
+            {busy && !progress && (
+                <Busy
+                    label={busy}
+                    environment={busyIn ?? connection?.name}
+                    action={
+                        session.canCancel
+                            ? {
+                                  label: "Cancel",
+                                  onClick: () => {
+                                      session.cancel();
+                                      refocus();
+                                  },
+                              }
+                            : undefined
+                    }
+                />
             )}
 
             {/* Mounted only while needed, so a closing dialog never shows up empty. */}
@@ -457,9 +450,9 @@ export default function App() {
                             <button type="button" className="btn push" ref={focusFirst} onClick={closeDialog}>
                                 Cancel
                             </button>
-                            <button type="button" className="btn primary" disabled={Boolean(busy)} onClick={() => apply(pending)}>
+                            <ConfirmButton change={pending.action === "add" ? "gain" : "loss"} disabled={Boolean(busy)} onClick={() => apply(pending)}>
                                 {pending.action === "add" ? "Add roles" : "Remove roles"}
-                            </button>
+                            </ConfirmButton>
                         </>
                     }
                 >
@@ -496,8 +489,4 @@ export default function App() {
             {result?.isOpen && <ResultDialog result={result} onClose={closeDialog} />}
         </FluentProvider>
     );
-}
-
-function BusyIn({ name }: { name?: string }) {
-    return <p>Environment: {name ?? "not connected"}</p>;
 }

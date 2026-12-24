@@ -3,7 +3,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 const ROW_HEIGHT = 24;
 const OVERSCAN = 8;
 /** With less than this for each column, the optional ones are left out. */
-const COLUMN_WIDTH = 130;
+const COLUMN_WIDTH = 145;
 
 export interface Column<T> {
     header: string;
@@ -96,6 +96,8 @@ export function SelectionList<T extends { id: string }>({ label, items, columns:
 
     const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
     const last = Math.min(rows.length, Math.ceil((scrollTop + height) / ROW_HEIGHT) + OVERSCAN);
+    /** The first row that is fully in sight. It has its name in full ink, also in the middle of a group. */
+    const top = Math.ceil(scrollTop / ROW_HEIGHT);
     const template = { gridTemplateColumns: `24px ${columns.map((column) => `minmax(0, ${column.width})`).join(" ")}` };
 
     const fullText = (item: T) => allColumns.map((column) => column.value(item)).filter((value) => value !== "").join(", ");
@@ -150,9 +152,9 @@ export function SelectionList<T extends { id: string }>({ label, items, columns:
                                 onMouseDown={(event) => event.shiftKey && event.preventDefault()}
                                 onClick={(event) => toggle(item, event.shiftKey)}
                             >
-                                <input type="checkbox" checked={checked} readOnly tabIndex={-1} aria-hidden="true" />
+                                <span className={checked ? "box on" : "box"} aria-hidden="true" />
                                 {columns.map((column) => (
-                                    <span key={column.header} title={fullText(item)} className={column.isName ? (index > 0 && column.value(rows[index - 1]) === column.value(item) ? "name same" : "name") : undefined}>
+                                    <span key={column.header} title={fullText(item)} className={column.isName ? (index > 0 && index !== top && column.value(rows[index - 1]) === column.value(item) ? "name same" : "name") : undefined}>
                                         {column.value(item)}
                                     </span>
                                 ))}

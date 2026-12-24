@@ -10,12 +10,13 @@ or user can hold roles from any business unit, and also works with classic busin
 - Before any change, a dialog names the environment, counts what will really change, warns about what is easy to
   miss, and lists every change (up to 500).
 - A progress bar with **Stop after this change**, then the result per change (up to 500 per section): failed, not
-  known, done. **Copy** puts it on the clipboard. **Last result** opens it again until the next change.
+  known, done. **Copy** puts it on the clipboard. Afterwards a line at
+  the top says what happened, where and when. **Show result** opens it again until the next change or load.
 - **Select all** checks the rows shown, **Clear** unchecks the whole list, also rows that are hidden. Search, click-to-sort columns,
   Shift+click to check a range, light and dark theme.
 - **Inspect** opens the checked team or user in the
   [Modernized BU Security Role Inspector](https://github.com/martintoelk/user-team-role-inspector-toolkit), if installed.
-- **Roles from the Role Inspector:** its button **Give these roles to others** checks the roles of a user or team here.
+- **Roles from the Role Inspector:** its button **Give the direct roles to others** checks the roles of a user or team here.
   You then check who gets them. If something is checked already, the tool asks before it replaces that. Nothing changes
   before you confirm, and roles from another environment are refused.
 
