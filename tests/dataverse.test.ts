@@ -49,6 +49,11 @@ describe("loadBusinessUnitMode", () => {
         host.denied = ["organizations"];
         expect(await loadBusinessUnitMode()).toBe("unknown");
     });
+
+    it.each([[null], [undefined], [""], ["  "]])("is unknown, not classic, if the setting comes back as %j", async (orgdborgsettings) => {
+        new FakeHost().install().sets.organizations = [{ orgdborgsettings }];
+        expect(await loadBusinessUnitMode()).toBe("unknown");
+    });
 });
 
 describe("loadHeldRoles", () => {
