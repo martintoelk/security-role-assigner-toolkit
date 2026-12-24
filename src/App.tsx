@@ -1,14 +1,16 @@
 import { Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, FluentProvider, Input, ProgressBar, Spinner, Tab, TabList, webDarkTheme, webLightTheme } from "@fluentui/react-components";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { applyOperations, loadHeldRoles, loadRoleData } from "./data/dataverse";
 import { message } from "./data/query";
 import { planChanges, type Plan } from "./domain/plan";
 import { onePerRole, type BusinessUnitMode, type ChangeAction, type HeldRoles, type RoleData, type SecurityRole, type Target, type TargetType } from "./domain/types";
 import { openInInspector } from "./ui/inspector";
-import { confirmation, nothingToChange, summarize, type Confirmation, type Summary } from "./ui/messages";
+import { confirmation, hiddenText, nothingToChange, summarize, type Confirmation } from "./ui/messages";
+import { Environment } from "./ui/Environment";
+import { focusFirst, Lines, ResultDialog, Target as ChangeTarget, type Summary } from "./ui/Result";
 import { SelectionList, type Column } from "./ui/SelectionList";
 import type { JobKind } from "./domain/session";
-import { Cancelled, CHANGED, useSession, useTheme, useWaitingText, type Connection, type Job } from "./ui/useHost";
+import { Cancelled, CHANGED, changedTo, useConnection, useSession, useTheme, useWaitingText, type Connection, type Job } from "./ui/useHost";
 
 interface Data extends RoleData {
     connection: Connection;
@@ -16,6 +18,7 @@ interface Data extends RoleData {
 
 interface Pending {
     action: ChangeAction;
+    connection: Connection;
     plan: Plan;
     held: HeldRoles;
     confirmation: Confirmation;
@@ -29,7 +32,7 @@ interface Progress {
 }
 
 const NONE: ReadonlySet<string> = new Set();
-const MODE_LABEL: Record<BusinessUnitMode, string> = { modernized: "Modernized BU", classic: "Classic BU", unknown: "Unknown BU mode" };
+const MODE_LABEL: Record<BusinessUnitMode, string> = { modernized: "modernized", classic: "classic", unknown: "could not be read" };
 
 const ROLE_COLUMNS: Column<SecurityRole>[] = [
     { header: "Security Role", width: "1.4fr", value: (role) => role.name },
@@ -40,12 +43,12 @@ const TARGET_COLUMNS: Record<TargetType, Column<Target>[]> = {
     team: [
         { header: "Team", width: "1.4fr", value: (team) => team.name },
         { header: "Business Unit", width: "1fr", value: (team) => team.businessUnitName },
-        { header: "Type", width: "0.7fr", value: (team) => team.teamType },
+        { header: "Type", width: "0.7fr", isOptional: true, value: (team) => team.teamType },
     ],
     user: [
         { header: "User", width: "1.4fr", value: (user) => user.name },
         { header: "Business Unit", width: "1fr", value: (user) => user.businessUnitName },
-        { header: "Disabled", width: "0.7fr", value: (user) => (user.isDisabled ? "Yes" : "") },
+        { header: "Disabled", width: "70px", value: (user) => (user.isDisabled ? "Yes" : "") },
     ],
 };
 
@@ -65,7 +68,7 @@ const timeLeft = ({ completed, total, startedAt }: Progress) => {
 
 export default function App() {
     const theme = useTheme();
-    const [data, setData] = useState<Data>();
+    const [loaded, setLoaded] = useState<Data>();
     const [type, setType] = useState<TargetType>("team");
     const [roleFilter, setRoleFilter] = useState("");
     const [targetFilter, setTargetFilter] = useState("");
@@ -77,13 +80,19 @@ export default function App() {
     const [progress, setProgress] = useState<Progress>();
     const [error, setError] = useState("");
     const [pending, setPending] = useState<Pending>();
-    const [summary, setSummary] = useState<Summary>();
+    /** The latest result, and whether it is on screen. It can be opened again until the next change or switch. */
+    const [result, setResult] = useState<{ summary: Summary; when: string; isOpen: boolean }>();
     const [backup, setBackup] = useState("");
     const cancel = useRef<AbortController>();
     const main = useRef<HTMLElement>(null);
     const actionButton = useRef<HTMLButtonElement | null>(null);
     const session = useSession();
     const connectionChanged = session.phase === "stale";
+    const connection = useConnection(session.phase);
+    // After a switch nothing of the old environment stays on screen.
+    const data = connectionChanged ? undefined : loaded;
+    /** The environment that what runs right now is about. A load has none until it has asked. */
+    const [busyIn, setBusyIn] = useState<string>();
     const waitingText = useWaitingText({ isWriting: Boolean(progress), isSwitched: session.isSwitchedWrite, isStopping: Boolean(progress?.stopping), progress: progress?.completed });
 
     const isClassic = data?.businessUnitMode === "classic";
@@ -95,6 +104,18 @@ export default function App() {
     // Only the list on screen counts: users checked earlier never join a change to teams.
     const checkedTargets = useMemo(() => targets.filter((target) => checkedTargetIds.has(target.id)), [targets, checkedTargetIds]);
 
+    // What was asked about the old connection has no answer any more. A result still counts while it is on screen.
+    useEffect(() => {
+        if (!connectionChanged) return;
+        setPending(undefined);
+        setResult((current) => (current?.isOpen ? current : undefined));
+    }, [connectionChanged]);
+
+    const hiddenCount = useMemo(() => {
+        const shownIds = new Set([...shownRoles, ...shownTargets].map((row) => row.id));
+        return [...checkedRoles, ...checkedTargets].filter((row) => !shownIds.has(row.id)).length;
+    }, [shownRoles, shownTargets, checkedRoles, checkedTargets]);
+
     // Keeps the keyboard out of the page while something runs, not only the mouse.
     useLayoutEffect(() => {
         if (main.current) main.current.inert = Boolean(busy);
@@ -105,6 +126,7 @@ export default function App() {
         const job = session.start(kind);
         if (!job) return connectionChanged ? setError(CHANGED) : undefined;
         setBusy(label);
+        setBusyIn(kind === "load" ? undefined : loaded?.connection.name);
         setError("");
         let done = false;
         try {
@@ -130,9 +152,10 @@ export default function App() {
             const connection = await job.connect();
             const loaded = await loadRoleData(progress);
             await job.verify();
-            setData({ ...loaded, connection });
+            setLoaded({ ...loaded, connection });
             setCheckedRoleIds(NONE);
             setCheckedTargetIds(NONE);
+            setBackup("");
         });
 
     /** Reads what the checked rows hold right now, then shows every change for confirmation. */
@@ -149,15 +172,14 @@ export default function App() {
             const { businessUnitMode, connection, roles: allRoles } = data;
             const plan = planChanges({ action, allBusinessUnits, targets: checkedTargets, checkedRoles, allRoles, held, businessUnitMode });
             if (plan.operations.length === 0) return setError(nothingToChange(plan, action, type));
-            const shownIds = new Set([...shownRoles, ...shownTargets].map((row) => row.id));
-            const hiddenCount = [...checkedRoles, ...checkedTargets].filter((row) => !shownIds.has(row.id)).length;
-            setPending({ action, plan, held, confirmation: confirmation({ action, connection, businessUnitMode, allBusinessUnits, targets: checkedTargets, checkedRoles, hiddenCount, plan }) });
+            setPending({ action, plan, held, connection, confirmation: confirmation({ action, connection, businessUnitMode, allBusinessUnits, checkedRoles, hiddenCount, plan }) });
         });
     };
 
-    const apply = ({ action, plan: { operations } }: Pending) => {
+    const apply = ({ action, connection, plan: { operations } }: Pending) => {
         setPending(undefined);
-        void run("write", "Changing roles...", "Operation failed", async (job) => {
+        setResult(undefined);
+        void run("write", action === "add" ? "Adding roles" : "Removing roles", "Operation failed", async (job) => {
             const controller = new AbortController();
             cancel.current = controller;
             const start = { completed: 0, total: operations.length, startedAt: Date.now() };
@@ -168,7 +190,7 @@ export default function App() {
                 onProgress: (completed) => setProgress((current) => ({ ...start, completed, stopping: current?.stopping })),
                 signal: controller.signal,
             });
-            setSummary(summarize(log, action, operations.length));
+            setResult({ summary: summarize(log, action, operations.length, connection.name), when: new Date().toLocaleString(), isOpen: true });
         });
     };
 
@@ -177,7 +199,7 @@ export default function App() {
 
     const closeDialog = () => {
         setPending(undefined);
-        setSummary(undefined);
+        setResult((current) => current && { ...current, isOpen: false });
         refocus();
     };
 
@@ -185,8 +207,9 @@ export default function App() {
      * The roles the checked rows hold right now, as read for this confirmation. Not a job, because it
      * needs no connection: a switch must not make a saved file look like a failure.
      */
-    const saveBackup = async ({ held }: Pending) => {
+    const saveBackup = async ({ held, connection }: Pending) => {
         setBusy("Saving...");
+        setBusyIn(connection.name);
         setError("");
         try {
             const roleById = new Map(data?.roles.map((role) => [role.id, role]));
@@ -196,7 +219,7 @@ export default function App() {
                 name: target.name,
                 roles: [...(held.get(target.id) ?? [])].map((id) => ({ id, name: roleById.get(id)?.name, businessUnit: roleById.get(id)?.businessUnitName })),
             }));
-            const path = await window.toolboxAPI.fileSystem.saveFile(`${data?.connection.name ?? "environment"} ${type} roles.json`.replace(/[\\/:*?"<>|]/g, "_"), JSON.stringify({ environment: data?.connection.name, url: data?.connection.url, savedAt: new Date().toISOString(), rows }, null, 2));
+            const path = await window.toolboxAPI.fileSystem.saveFile(`${connection.name} ${type} roles.json`.replace(/[\\/:*?"<>|]/g, "_"), JSON.stringify({ environment: connection.name, url: connection.url, savedAt: new Date().toISOString(), rows }, null, 2));
             setBackup(path ? `Saved to ${path}` : "");
         } catch (cause) {
             setError(`Could not save the current roles: ${message(cause)}`);
@@ -211,10 +234,11 @@ export default function App() {
         openInInspector(checkedTargets[0]).catch((cause) => setError(message(cause)));
     };
 
-    const idle = Boolean(data) && !busy && !connectionChanged;
+    const idle = Boolean(data) && !busy;
+    const notLoaded = connectionChanged ? changedTo(connection) : "Click Load / Refresh.";
 
     return (
-        <FluentProvider theme={theme === "dark" ? webDarkTheme : webLightTheme} className="host" style={{ colorScheme: theme }}>
+        <FluentProvider theme={theme === "dark" ? webDarkTheme : webLightTheme} className="host">
             <main ref={main}>
                 <div className="toolbar">
                     <Button appearance="primary" size="small" disabled={Boolean(busy)} onClick={() => void load()}>
@@ -222,10 +246,9 @@ export default function App() {
                     </Button>
                     <Checkbox label="Ignore Agent Teams" title="Hides the teams that Copilot Studio agents create for themselves." checked={ignoreAgentTeams} onChange={(_, state) => setIgnoreAgentTeams(Boolean(state.checked))} />
                     {data && (
-                        <span className="environment" title={data.connection.url}>
-                            {data.connection.name}
-                        </span>
+                        <span title="Read from the environment. With classic business units every role is shown once, not once per business unit.">Business units: {MODE_LABEL[data.businessUnitMode]}</span>
                     )}
+                    <Environment connection={connection} />
                 </div>
 
                 {error && (
@@ -234,23 +257,24 @@ export default function App() {
                     </p>
                 )}
 
+                {/* The empty lists say it on screen. */}
                 {connectionChanged && (
-                    <p className="warning" role="alert">
-                        The connection has changed. These rows are from {data?.connection.name}. Click Load / Refresh.
+                    <p className="sr-only" role="alert">
+                        {notLoaded}
                     </p>
                 )}
+                {/* A switch closes the confirmation, and with it the place where this is shown otherwise. */}
+                {backup && !pending && <p className="notice" role="status">{backup}</p>}
+                {data?.businessUnitMode === "modernized" && <p className="hint">The same role is listed once per business unit. The business unit decides whose data it opens.</p>}
 
                 <div className="columns">
                     <section>
                         <div className="strip">
                             <strong>Security roles</strong>
-                            <span className="mode" title="Read from the environment. In classic mode every role is shown once, not once per business unit.">
-                                {data && `Mode: ${MODE_LABEL[data.businessUnitMode]}`}
-                            </span>
                             <SelectButtons onSelect={() => setCheckedRoleIds(toggled(checkedRoleIds, shownRoles.map((role) => role.id), true))} onDeselect={() => setCheckedRoleIds(NONE)} />
                         </div>
                         <Input size="small" type="search" placeholder="Search..." aria-label="Search roles" value={roleFilter} onChange={(_, state) => setRoleFilter(state.value)} />
-                        <SelectionList key={String(isClassic)} label="Security roles" items={shownRoles} columns={isClassic ? CLASSIC_ROLE_COLUMNS : ROLE_COLUMNS} checkedIds={checkedRoleIds} onToggle={(ids, checked) => setCheckedRoleIds(toggled(checkedRoleIds, ids, checked))} empty={data ? "No role matches the search." : "Click Load / Refresh."} />
+                        <SelectionList key={String(isClassic)} label="Security roles" items={shownRoles} columns={isClassic ? CLASSIC_ROLE_COLUMNS : ROLE_COLUMNS} checkedIds={checkedRoleIds} onToggle={(ids, checked) => setCheckedRoleIds(toggled(checkedRoleIds, ids, checked))} empty={data ? "No role matches the search." : notLoaded} />
                     </section>
 
                     <div className="actions">
@@ -261,12 +285,13 @@ export default function App() {
                             Remove roles from {type}(s)
                         </Button>
                         <Checkbox
-                            label="Remove from all BUs"
-                            title={isClassic ? "Always on in classic mode, where a row stands for the role in every business unit." : "Remove only: also removes the copies of the checked role(s) from other business units."}
+                            label="Also remove copies from other business units"
+                            title={isClassic ? "Always on with classic business units, where a row stands for the role in every business unit." : "Only for removing. The confirmation lists the copies it finds."}
                             checked={isClassic || allBusinessUnits}
                             disabled={isClassic}
                             onChange={(_, state) => setAllBusinessUnits(Boolean(state.checked))}
                         />
+                        {hiddenCount > 0 && <p className="hidden-rows">{hiddenText(hiddenCount)}</p>}
                     </div>
 
                     <section>
@@ -281,14 +306,27 @@ export default function App() {
                             <SelectButtons onSelect={() => setCheckedTargetIds(toggled(checkedTargetIds, shownTargets.map((target) => target.id), true))} onDeselect={() => setCheckedTargetIds(NONE)} />
                         </div>
                         <Input size="small" type="search" placeholder="Search..." aria-label={`Search ${type}s`} value={targetFilter} onChange={(_, state) => setTargetFilter(state.value)} />
-                        <SelectionList label={type === "team" ? "Teams" : "Users"} items={shownTargets} columns={TARGET_COLUMNS[type]} checkedIds={checkedTargetIds} onToggle={(ids, checked) => setCheckedTargetIds(toggled(checkedTargetIds, ids, checked))} empty={data ? `No ${type} matches the search or filter.` : "Click Load / Refresh."} />
+                        <SelectionList label={type === "team" ? "Teams" : "Users"} items={shownTargets} columns={TARGET_COLUMNS[type]} checkedIds={checkedTargetIds} onToggle={(ids, checked) => setCheckedTargetIds(toggled(checkedTargetIds, ids, checked))} empty={data ? `No ${type} matches the search or filter.` : notLoaded} />
                     </section>
                 </div>
 
                 <footer>
-                    {data
-                        ? `Roles: ${shownRoles.length} shown (${roles.length} total, ${checkedRoles.length} checked)   |   ${type === "team" ? "Teams" : "Users"}: ${shownTargets.length} shown (${targets.length} total, ${checkedTargets.length} checked)`
-                        : "Click Load / Refresh to read the connected environment."}
+                    <span>
+                        {data
+                            ? `Roles: ${shownRoles.length} shown (${roles.length} total, ${checkedRoles.length} checked)   |   ${type === "team" ? "Teams" : "Users"}: ${shownTargets.length} shown (${targets.length} total, ${checkedTargets.length} checked)`
+                            : "Adds and removes security roles on teams and users."}
+                    </span>
+                    {result && (
+                        <Button
+                            size="small"
+                            onClick={(event) => {
+                                actionButton.current = event.currentTarget;
+                                setResult({ ...result, isOpen: true });
+                            }}
+                        >
+                            Last result
+                        </Button>
+                    )}
                 </footer>
             </main>
 
@@ -296,26 +334,29 @@ export default function App() {
                 <div className="busy" role="status">
                     {progress ? (
                         <div className="progress">
-                            <strong>Changing roles</strong>
+                            <strong>{busy}</strong>
+                            <BusyIn name={busyIn ?? connection?.name} />
                             {waitingText && <p>{waitingText}</p>}
-                            <ProgressBar value={progress.completed} max={progress.total} />
+                            <ProgressBar aria-label={busy} value={progress.completed} max={progress.total} />
                             <p>
                                 {progress.completed} of {progress.total}
                                 {progress.completed > 0 && progress.completed < progress.total && `, about ${timeLeft(progress)} left`}
                             </p>
                             <Button
-                                disabled={progress.stopping}
+                                autoFocus
+                                disabledFocusable={progress.stopping}
                                 onClick={() => {
                                     cancel.current?.abort();
                                     setProgress({ ...progress, stopping: true });
                                 }}
                             >
-                                {progress.stopping ? "Stopping..." : "Cancel remaining changes"}
+                                {progress.stopping ? "Stopping..." : "Stop after this change"}
                             </Button>
                         </div>
                     ) : (
                         <div className="progress">
                             <Spinner label={busy} />
+                            <BusyIn name={busyIn ?? connection?.name} />
                             {session.canCancel && (
                                 <Button
                                     onClick={() => {
@@ -332,15 +373,18 @@ export default function App() {
             )}
 
             {/* Mounted only while needed, so a closing dialog never shows up empty. */}
-            {pending && (
+            {pending && !connectionChanged && (
                 <Dialog open onOpenChange={closeDialog}>
                     <DialogSurface>
                         <DialogBody>
                             <DialogTitle>{pending.confirmation.title}</DialogTitle>
-                            <DialogContent className="details">
-                                <p className={data?.connection.environment === "Production" ? "target production" : "target"}>
-                                    Environment: <strong>{pending.confirmation.environment}</strong>
-                                </p>
+                            <DialogContent className="details" tabIndex={0} role="region" aria-label="What will change">
+                                <ChangeTarget connection={pending.connection} />
+                                {pending.confirmation.warnings.map((warning) => (
+                                    <p className="warning" key={warning}>
+                                        <strong>Warning:</strong> {warning}
+                                    </p>
+                                ))}
                                 <Lines lines={pending.confirmation.notes} />
                                 <strong>Changes:</strong>
                                 <Lines lines={pending.confirmation.changes} />
@@ -350,9 +394,11 @@ export default function App() {
                                 <Button className="first" disabled={Boolean(busy)} onClick={() => void saveBackup(pending)}>
                                     Save current roles
                                 </Button>
-                                <Button onClick={closeDialog}>Cancel</Button>
+                                <Button ref={focusFirst} onClick={closeDialog}>
+                                    Cancel
+                                </Button>
                                 <Button appearance="primary" className={pending.action === "add" ? undefined : "danger"} disabled={Boolean(busy)} onClick={() => apply(pending)}>
-                                    {pending.action === "add" ? "Assign roles" : "Remove roles"}
+                                    {pending.action === "add" ? "Add roles" : "Remove roles"}
                                 </Button>
                             </DialogActions>
                         </DialogBody>
@@ -360,30 +406,7 @@ export default function App() {
                 </Dialog>
             )}
 
-            {/* An alert without onOpenChange, so that neither Escape nor a click beside it can throw the result away. */}
-            {summary && (
-                <Dialog open modalType="alert">
-                    <DialogSurface>
-                        <DialogBody>
-                            <DialogTitle>{summary.hasWarnings ? "Done, with warnings" : "Done"}</DialogTitle>
-                            <DialogContent className="details">
-                                <p>{summary.title}</p>
-                                {summary.sections.map((section) => (
-                                    <div key={section.title}>
-                                        <strong>{section.title}:</strong>
-                                        <Lines lines={section.lines} />
-                                    </div>
-                                ))}
-                            </DialogContent>
-                            <DialogActions>
-                                <Button appearance="primary" onClick={closeDialog}>
-                                    Close
-                                </Button>
-                            </DialogActions>
-                        </DialogBody>
-                    </DialogSurface>
-                </Dialog>
-            )}
+            {result?.isOpen && <ResultDialog summary={result.summary} when={result.when} onClose={closeDialog} />}
         </FluentProvider>
     );
 }
@@ -401,12 +424,6 @@ function SelectButtons({ onSelect, onDeselect }: { onSelect: () => void; onDesel
     );
 }
 
-function Lines({ lines }: { lines: string[] }) {
-    return (
-        <ul>
-            {lines.map((line, index) => (
-                <li key={index}>{line}</li>
-            ))}
-        </ul>
-    );
+function BusyIn({ name }: { name?: string }) {
+    return <p>Environment: {name ?? "not connected"}</p>;
 }

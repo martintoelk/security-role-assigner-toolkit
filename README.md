@@ -1,13 +1,16 @@
 # Modernized BU Security Role Assigner
 
-A [Power Platform ToolBox](https://www.powerplatformtoolbox.com) tool to assign or remove Dataverse
+A [Power Platform ToolBox](https://www.powerplatformtoolbox.com) tool to add or remove Dataverse
 security roles on **teams** or **users** in bulk. It is made for **modernized business units**, where a team
 or user can hold roles from any business unit, and also works with classic business units.
 
 - **Left:** security roles with their business unit. **Right:** teams or users.
 - Check rows on both sides, then **Add roles** or **Remove roles**.
-- Before any change, a dialog names the environment, counts the changes and lists them (up to 500).
-- A progress bar with **Cancel**, then the result per change (up to 500 per section).
+- The environment is always shown at the top, and marked if it is a production environment.
+- Before any change, a dialog names the environment, counts what will really change, warns about what is easy to
+  miss, and lists every change (up to 500).
+- A progress bar with **Stop after this change**, then the result per change (up to 500 per section): failed, not
+  known, done. **Copy** puts it on the clipboard. **Last result** opens it again until the next change.
 - **Select all** checks the rows shown, **Deselect all** clears the list. Search, click-to-sort columns,
   Shift+click to check a range, light and dark theme.
 - **Inspect in Role Inspector** opens the checked team or user in the
@@ -27,16 +30,16 @@ teams or users to a JSON file first.
 
 ## Business units
 
-The mode is read from the environment and shown above the roles.
+The mode is read from the environment and shown at the top.
 
-- **Modernized:** the exact role you check is assigned, with its business unit.
-- **Classic:** each role is shown once, and the copy in the target's own business unit is assigned. Removing
+- **Modernized:** the exact role you check is added, with its business unit.
+- **Classic:** each role is shown once, and the copy in the target's own business unit is added. Removing
   takes away every copy of the role. The confirmation names the business unit of each copy.
-- **Unknown:** the setting could not be read. Every copy is shown, and exactly the one you check is assigned. If
+- **Unknown:** the setting could not be read. Every copy is shown, and exactly the one you check is added. If
   Dataverse refuses it, the result names the copy from the target's own business unit, so you can check that one.
 
-**Remove from all BUs** also removes the copies of the checked role that belong to other business units. It is
-always on with classic business units.
+**Also remove copies from other business units** widens a removal to the copies of the checked roles that you did not
+check. The confirmation counts and marks them. It is always on with classic business units.
 
 ## How it differs from similar tools
 
@@ -48,8 +51,9 @@ assigns the exact copy you pick, from any business unit, to many teams or users 
 - **Ignore Agent Teams** is on by default. It hides teams whose description contains "power virtual agents".
 - Access teams can't hold security roles, so they are not listed.
 - Disabled users can get a role. The tool warns you before and after.
-- Rows hidden by the search stay checked. The confirmation counts them.
-- If you switch the connection, nothing is written until you click **Load / Refresh** again.
+- Rows hidden by the search stay checked. A line below the buttons and the confirmation count them.
+- If you switch the connection, the lists and checks are cleared. Nothing is written until you click
+  **Load / Refresh** again.
 - Your own privileges apply. If Dataverse refuses a change, its reason is in the result.
 
 ## Install

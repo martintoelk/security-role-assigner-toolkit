@@ -1,25 +1,30 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
-.host { height: 100%; font-size: 12px; background: var(--colorNeutralBackground2); }
-main { display: flex; flex-direction: column; height: 100%; min-width: 860px; }
+/* Only the page: Fluent also puts this class on the layer that holds dialogs. */
+#root > .host { height: 100%; font-size: 12px; background: var(--colorNeutralBackground2); }
+main { display: flex; flex-direction: column; height: 100%; }
 
-.toolbar { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--colorNeutralStroke2); }
-.environment { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: auto; color: var(--colorNeutralForeground3); }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--colorNeutralStroke2); }
+.environment { margin-left: auto; overflow-wrap: anywhere; text-align: right; }
+.production-mark { margin-left: 6px; padding: 0 6px; border: 1px solid var(--colorPaletteRedBorderActive); border-radius: 4px; color: var(--colorPaletteRedForeground1); background: var(--colorPaletteRedBackground1); }
 .error { margin: 0; padding: 6px 10px; color: var(--colorPaletteRedForeground1); background: var(--colorPaletteRedBackground1); }
 .warning { margin: 0; padding: 6px 10px; color: var(--colorPaletteYellowForeground2); background: var(--colorPaletteYellowBackground1); }
+
+.notice, .hint { margin: 0; padding: 4px 10px; }
+.hint { color: var(--colorNeutralForeground3); }
 
 .columns { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) 190px minmax(0, 1fr); min-height: 0; }
 section { display: flex; flex-direction: column; gap: 4px; min-height: 0; padding: 4px 6px 0; }
 .strip { display: flex; flex-wrap: wrap; align-items: center; min-height: 32px; }
 .select { margin-left: auto; white-space: nowrap; }
-.mode { margin-left: 8px; color: var(--colorNeutralForeground3); }
 .strip .fui-TabList { margin-right: auto; }
 .strip .fui-TabList ~ .select { margin-left: 0; }
-.strip .fui-Button { min-width: 0; white-space: nowrap; }
+.strip .fui-Button { min-width: 0; padding: 0 5px; white-space: nowrap; }
 
 .actions { display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 0 6px; }
 .actions .add:not(:disabled) { border-left: 4px solid var(--colorPaletteGreenBorderActive); }
 .actions .remove:not(:disabled) { border-left: 4px solid var(--colorPaletteRedBorderActive); }
+.actions .hidden-rows { margin: 0; padding: 4px 8px; text-align: center; background: var(--colorPaletteYellowBackground1); }
 
 .list { flex: 1; min-height: 0; overflow-y: scroll; border: 1px solid var(--colorNeutralStroke1); background: var(--colorNeutralBackground1); }
 .list-header, .list-row { display: grid; align-items: center; gap: 6px; padding: 0 6px; }
@@ -33,17 +38,36 @@ section { display: flex; flex-direction: column; gap: 4px; min-height: 0; paddin
 .list-row.checked { background: var(--colorBrandBackground2); }
 .list-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list-row input { pointer-events: none; width: 15px; height: 15px; margin: 0; accent-color: var(--colorBrandBackground); }
+.full { margin: 0; padding: 2px 6px; overflow-wrap: anywhere; color: var(--colorNeutralForeground2); }
+.sr-only { position: absolute; overflow: hidden; width: 1px; height: 1px; clip-path: inset(50%); white-space: nowrap; }
 
-footer { padding: 6px 8px; border-top: 1px solid var(--colorNeutralStroke2); white-space: pre-wrap; }
+footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; padding: 3px 8px; border-top: 1px solid var(--colorNeutralStroke2); white-space: pre-wrap; }
 .busy { position: fixed; z-index: 10; inset: 0; display: grid; place-items: center; background: var(--colorBackgroundOverlay); }
 .busy > * { padding: 20px 28px; border-radius: 6px; background: var(--colorNeutralBackground1); box-shadow: var(--shadow16); }
 .progress { display: grid; gap: 12px; width: min(440px, 90%); }
 .progress p { margin: 0; }
 .progress .fui-Button { justify-self: end; }
 .details { max-height: 60vh; overflow: auto; }
+.details:focus-visible { outline: 2px solid var(--colorStrokeFocus2); outline-offset: 2px; }
 .details ul { margin: 4px 0 12px; padding-left: 20px; overflow-wrap: anywhere; }
-.details p { margin: 0 0 8px; }
-.details .target { padding: 8px 10px; border-left: 4px solid var(--colorBrandStroke1); overflow-wrap: anywhere; background: var(--colorNeutralBackground3); }
+.details p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.details .target { padding: 8px 10px; border-left: 4px solid var(--colorBrandStroke1); background: var(--colorNeutralBackground3); }
 .details .target.production { border-color: var(--colorPaletteRedBorderActive); background: var(--colorPaletteRedBackground1); }
+.details .warning { padding: 8px 10px; border-left: 4px solid var(--colorPaletteYellowBorderActive); color: var(--colorNeutralForeground1); background: var(--colorPaletteYellowBackground1); }
 .fui-Button.danger:not(:disabled) { background: var(--colorPaletteRedBackground3); }
+.fui-DialogBody .fui-DialogActions { grid-column: 1 / -1; justify-self: stretch; justify-content: flex-end; flex-wrap: wrap; }
+.fui-DialogActions .fui-Button { white-space: nowrap; }
 .fui-DialogActions .first { margin-right: auto; }
+
+/* The default ToolBox window leaves about 840px: the buttons move below the lists. */
+@media (max-width: 999px) {
+    .columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+    .columns > section:last-child { grid-area: 1 / 2; }
+    .actions { grid-area: 2 / 1 / 3 / -1; flex-flow: row wrap; align-items: center; padding: 6px; }
+}
+/* Small or zoomed to 200%: one list below the other. */
+@media (max-width: 640px) {
+    .columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: 260px 260px auto; overflow-y: auto; }
+    .columns > section:last-child { grid-area: 2 / 1; }
+    .actions { position: sticky; bottom: 0; grid-area: 3 / 1; background: var(--colorNeutralBackground2); }
+}

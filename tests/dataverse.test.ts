@@ -103,7 +103,7 @@ describe("applyOperations", () => {
         const host = new FakeHost().install();
         const controller = new AbortController();
         const cancelled = await applyOperations([add(team), add(user)], { checkBeforeWrite, isValid, signal: controller.signal, onProgress: () => controller.abort() });
-        expect(cancelled).toMatchObject({ stopped: "Cancelled.", results: [{ operation: { target: team } }] });
+        expect(cancelled).toMatchObject({ stopped: "You stopped it.", results: [{ operation: { target: team } }] });
 
         const check = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error("The connection has changed."));
         const changed = await applyOperations([add(team), add(user)], { checkBeforeWrite: check, isValid });

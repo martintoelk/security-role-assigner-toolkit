@@ -11,7 +11,6 @@ const input = (change: Partial<ConfirmInput> = {}): ConfirmInput => ({
     connection: { id: "c", name: "Contoso Live", url: "https://contoso.crm4.dynamics.com", environment: "Production" },
     businessUnitMode: "modernized",
     allBusinessUnits: false,
-    targets: [user],
     checkedRoles: [role],
     hiddenCount: 0,
     plan: plan(),
@@ -20,30 +19,36 @@ const input = (change: Partial<ConfirmInput> = {}): ConfirmInput => ({
 const applied = { operation: { action: "add", target: user, role } } as const;
 
 describe("confirmation", () => {
-    it("names the environment, the scope and every change", () => {
-        const text = confirmation(input({ hiddenCount: 1, plan: plan({ unchanged: 2 }) }));
-        expect(text).toEqual({
-            title: "Assign 1 role(s) to 1 user(s)?",
-            environment: "Contoso Live (https://contoso.crm4.dynamics.com)",
+    it("counts what really changes, warns first, and lists every change", () => {
+        expect(confirmation(input({ hiddenCount: 1, plan: plan({ unchanged: 2 }) }))).toEqual({
+            title: "Add 1 role assignment to 1 user?",
+            warnings: ["This is a production environment.", "1 disabled user will get roles too."],
             notes: [
-                "1 role assignment(s) will be added. Skipped: 2 already assigned.",
-                "This connection is marked as Production.",
-                "Disabled users in this change: 1. They will still get the role(s).",
-                "Checked rows hidden by the search: 1. They are included.",
-                'There is no undo button. "Save current roles" writes what these rows hold now to a file first.',
+                "Skipped: 2 already assigned.",
+                "1 checked row is hidden by the search. It is included.",
+                'There is no undo. "Save current roles" writes what these rows hold now to a file first.',
             ],
             changes: ["Anna Adler + Salesperson (Contoso)"],
         });
     });
 
-    it("says when every copy is removed, also in classic mode, and names the business unit", () => {
-        const warning = expect.stringContaining("Every business-unit copy");
-        const remove = plan({ operations: [{ action: "remove", target: user, role }] });
-        expect(confirmation(input({ action: "remove", allBusinessUnits: true, plan: remove })).notes).toContainEqual(warning);
-        expect(confirmation(input({ action: "remove", plan: remove })).notes).not.toContainEqual(warning);
-        const classic = confirmation(input({ action: "remove", businessUnitMode: "classic", plan: remove }));
-        expect(classic.notes).toContainEqual(warning);
-        expect(classic.changes).toEqual(["Anna Adler − Salesperson (Contoso)"]);
+    it("counts and marks the copies nobody has checked", () => {
+        const copy = { ...role, id: "copy", businessUnitName: "Sales" };
+        const operations = [role, copy].map((held) => ({ action: "remove", target: user, role: held }) as const);
+        const text = confirmation(input({ action: "remove", allBusinessUnits: true, plan: plan({ operations }) }));
+        expect(text.title).toBe("Remove 2 role assignments from 1 user?");
+        expect(text.warnings).toContain("This also removes 1 copy from other business units that you did not check.");
+        expect(text.changes).toEqual(["Anna Adler − Salesperson (Contoso)", "Anna Adler − Salesperson (Sales) (not checked)"]);
+
+        const none = confirmation(input({ action: "remove", allBusinessUnits: true, plan: plan({ operations: operations.slice(0, 1) }) }));
+        expect(none.notes).toContain("No copies from other business units were found.");
+    });
+
+    it("says that classic mode removes every copy", () => {
+        const remove = plan({ operations: [{ action: "remove", target: user, role: { ...role, id: "copy" } }] });
+        const text = confirmation(input({ action: "remove", businessUnitMode: "classic", plan: remove }));
+        expect(text.warnings).toContainEqual(expect.stringContaining("every business-unit copy"));
+        expect(text.changes).toEqual(["Anna Adler − Salesperson (Contoso)"]);
     });
 
     it("names what is left out, also when nothing remains to change", () => {
@@ -51,30 +56,40 @@ describe("confirmation", () => {
         const notes = [expect.stringContaining("no copy in the target's business unit: Anna Adler + Salesperson."), expect.stringContaining("not in the loaded list")];
         expect(confirmation(input({ businessUnitMode: "classic", plan: plan(left) })).notes).toEqual(expect.arrayContaining(notes));
         expect(nothingToChange(plan({ ...left, operations: [] }), "add", "user")).toMatch(/^Nothing to change: Left out/);
-        expect(nothingToChange(plan({ operations: [], unchanged: 1 }), "add", "user")).toBe("Nothing to change: the checked role(s) are already assigned.");
+        expect(nothingToChange(plan({ operations: [], unchanged: 1 }), "add", "user")).toBe("Nothing to change: the checked rows already have the checked roles.");
     });
 });
 
 describe("summarize", () => {
-    it("lists each result and warns about disabled users", () => {
-        const summary = summarize({ results: [applied, { ...applied, error: "Not allowed." }] }, "add", 2);
-        expect(summary).toEqual({
-            title: "Assigned 1 of 2 role assignment(s).",
-            hasWarnings: true,
+    it("lists failed, then not known, then done, with numbers that add up", () => {
+        const results = [applied, { ...applied, error: "Not allowed." }, { ...applied, error: "socket hang up", isUnknown: true }];
+        expect(summarize({ results, stopped: "You stopped it." }, "add", 5, "Contoso Live")).toEqual({
+            title: "Not known whether everything was saved",
+            environment: "Contoso Live",
+            text: "You stopped it. Added 1 of 5 role assignments, 1 failed, 1 not known, 2 not attempted.",
             sections: [
                 { title: "Failed (1)", lines: ["Anna Adler + Salesperson (Contoso): Not allowed."] },
+                { title: expect.stringMatching(/^Not known whether this was saved.* \(1\)$/), lines: ["Anna Adler + Salesperson (Contoso): socket hang up"] },
                 { title: "Disabled users that got a role (1)", lines: ["Anna Adler"] },
-                { title: "Assigned (1)", lines: ["Anna Adler + Salesperson (Contoso)"] },
+                { title: "Added (1)", lines: ["Anna Adler + Salesperson (Contoso)"] },
             ],
         });
     });
 
-    it("names the target's own copy when an unknown mode may be the reason", () => {
-        const operation = { ...applied.operation, ownCopy: { ...role, id: "copy", businessUnitName: "Sales" } };
-        expect(summarize({ results: [{ operation, error: "Wrong business unit." }] }, "add", 1).sections[0].lines[0]).toContain("Wrong business unit. If this environment uses classic business units, assign the copy from Sales");
+    it("names the result after the worst that happened", () => {
+        const title = (...args: [Parameters<typeof summarize>[0], number]) => summarize(args[0], "add", args[1], "").title;
+        expect(title({ results: [applied] }, 1)).toBe("Finished");
+        expect(title({ results: [{ ...applied, error: "Not allowed." }] }, 1)).toBe("Finished with errors");
+        expect(title({ results: [applied], stopped: "You stopped it." }, 2)).toBe("Stopped early");
     });
 
-    it("says how much was left when the run stopped", () => {
-        expect(summarize({ results: [applied], stopped: "Cancelled." }, "add", 5).title).toBe("Cancelled. Assigned 1 of 5 role assignment(s). 4 not attempted.");
+    it("names the target's own copy when an unknown mode may be the reason", () => {
+        const operation = { ...applied.operation, ownCopy: { ...role, id: "copy", businessUnitName: "Sales" } };
+        expect(summarize({ results: [{ operation, error: "Wrong business unit." }] }, "add", 1, "").sections[0].lines[0]).toContain("Wrong business unit. If this environment uses classic business units, add the copy from Sales");
+    });
+
+    it("says a missing privilege in plain words before the text of Dataverse", () => {
+        const error = "Principal user is missing prvAssignRole privilege";
+        expect(summarize({ results: [{ ...applied, error }] }, "add", 1, "").sections[0].lines[0]).toContain(`You don't have the privilege for this (prvAssignRole). Dataverse says: ${error}`);
     });
 });

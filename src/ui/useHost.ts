@@ -30,12 +30,38 @@ export function useTheme(): "light" | "dark" {
         system.addEventListener("change", read);
         return () => system.removeEventListener("change", read);
     }, []);
+    useEffect(() => {
+        // On the root, because dialogs are outside of the app and need dark scrollbars too.
+        document.documentElement.style.colorScheme = theme;
+    }, [theme]);
     return theme;
 }
 
 export async function activeConnection(): Promise<Connection> {
     const connection = await window.toolboxAPI.connections.getActiveConnection();
     if (!connection) throw new Error("Connect this tool to a Dataverse environment first.");
+    return connection;
+}
+
+/** For the empty lists after a switch, and for screen readers. */
+export const changedTo = (connection?: Connection) => `The connection changed${connection ? ` to ${connection.name}` : ""}. Click Load / Refresh.`;
+
+/**
+ * The connection the tool has right now, to show it. Whether something may be written is a question
+ * for job.verify, not for this. Asks again when the session's phase changes, because a job can find out
+ * about a switch that no event told of.
+ */
+export function useConnection(phase: string): Connection | undefined {
+    const [connection, setConnection] = useState<Connection>();
+    const asked = useRef(0);
+    const read = () => {
+        const mine = ++asked.current;
+        void activeConnection()
+            .catch(() => undefined)
+            .then((next) => mine === asked.current && setConnection(next));
+    };
+    useToolBoxEvent(({ event }) => event.startsWith("connection:") && read());
+    useEffect(read, [phase]);
     return connection;
 }
 

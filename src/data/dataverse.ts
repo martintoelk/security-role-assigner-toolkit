@@ -76,8 +76,10 @@ export async function loadHeldRoles(type: TargetType, targetIds: string[], onPro
 
 export interface ChangeResult {
     operation: Operation;
-    /** Why Dataverse refused the change. Not set if it went through. */
+    /** What went wrong. Not set if the change went through. */
     error?: string;
+    /** Set with error: nobody knows whether the change was saved. */
+    isUnknown?: boolean;
 }
 
 export interface ChangeLog {
@@ -99,7 +101,7 @@ interface ApplyOptions {
 export async function applyOperations(operations: Operation[], { checkBeforeWrite, isValid, onProgress, signal }: ApplyOptions): Promise<ChangeLog> {
     const results: ChangeResult[] = [];
     for (const operation of operations) {
-        if (signal?.aborted) return { results, stopped: "Cancelled." };
+        if (signal?.aborted) return { results, stopped: "You stopped it." };
         try {
             await checkBeforeWrite();
         } catch (cause) {
@@ -111,15 +113,16 @@ export async function applyOperations(operations: Operation[], { checkBeforeWrit
         // The host picks the connection when it handles a request, so a switch at that very moment can
         // send the write to the other environment. That can't be prevented from here, only noticed.
         if (!isValid()) {
-            results.push({ operation, error: "The connection was switched while this was being sent. It may have reached the other environment." });
+            results.push({ operation, error: "The connection was switched while this was being sent. It may have reached the other environment.", isUnknown: true });
             return { results, stopped };
         }
         // The answer can get lost after Dataverse has saved the change, so look before calling it an error.
         // Only a role that is there proves anything: one that is missing can also be hidden from this user.
         const isThere = failure && action === "add" && (await holds(operation));
         // Without a valid connection the look may have seen the other environment, so it says nothing.
-        const error = failure && !(isThere && isValid()) ? (isRefusal(failure.cause) ? message : withDoubt)(failure.cause) : undefined;
-        results.push({ operation, error });
+        if (!failure || (isThere && isValid())) results.push({ operation });
+        else if (isRefusal(failure.cause)) results.push({ operation, error: message(failure.cause) });
+        else results.push({ operation, error: withDoubt(failure.cause), isUnknown: true });
         if (!isValid()) return { results, stopped };
         onProgress?.(results.length);
     }

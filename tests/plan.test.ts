@@ -43,7 +43,7 @@ describe("planChanges: remove", () => {
         expect(plan({ action: "remove" }, copy)).toMatchObject({ changes: [], unchanged: 1 });
     });
 
-    it("removes every held copy once with 'Remove from all BUs'", () => {
+    it("removes every held copy once when copies from other business units go too", () => {
         expect(plan({ action: "remove", allBusinessUnits: true, checkedRoles: [root, copy] }, root, copy)).toMatchObject({ changes: ["root", "copy"], unchanged: 0 });
     });
 

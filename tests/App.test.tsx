@@ -12,6 +12,10 @@ let active: string;
 let environments: Record<string, FakeHost>;
 let listeners: ((event: unknown, payload: unknown) => void)[];
 let root: Root;
+/** What the tool put on the clipboard. */
+let copied: string;
+/** Either what a stopped job says, or the lists after a switch. */
+const CHANGED = /The connection (has )?changed/;
 /** Where the user saves a file, and what happens meanwhile. */
 let saveFile: () => string | undefined;
 
@@ -44,6 +48,7 @@ const askToAssign = async () => {
 
 beforeEach(async () => {
     active = "a";
+    copied = "";
     listeners = [];
     saveFile = () => "roles.json";
     environments = Object.fromEntries(
@@ -63,7 +68,7 @@ beforeEach(async () => {
             connections: { getActiveConnection: async () => ({ id: active, name: `Env ${active}`, url: `https://${active}`, environment: "Dev" }) },
             events: { on: (listener: (typeof listeners)[number]) => (listeners.push(listener), () => (listeners = listeners.filter((other) => other !== listener))) },
             fileSystem: { saveFile: async () => saveFile() },
-            utils: { getCurrentTheme: async () => "light" },
+            utils: { getCurrentTheme: async () => "light", copyToClipboard: async (text: string) => void (copied = text) },
         },
     });
     document.body.innerHTML = '<div id="root"></div>';
@@ -73,21 +78,22 @@ beforeEach(async () => {
 });
 afterEach(() => act(async () => root.unmount()));
 
-it("assigns the role to every checked team when nothing gets in the way", async () => {
+it("adds the role to every checked team when nothing gets in the way", async () => {
     await askToAssign();
-    await press("[role=dialog] button", "Assign roles");
+    await press("[role=dialog] button", "Add roles");
     expect(environments.a.writes).toHaveLength(2);
     expect(environments.b.writes).toEqual([]);
-    expect(page()).toContain("Assigned 2 of 2");
+    expect(page()).toContain("Added 2 of 2");
 });
 
 it("writes nothing once the connection was switched while the confirmation was open", async () => {
     await askToAssign();
     await act(async () => switchTo("b"));
-    await press("[role=dialog] button", "Assign roles");
+    await settle();
+    expect(document.querySelector("[role=dialog]")).toBeNull();
     expect(environments.a.writes).toEqual([]);
     expect(environments.b.writes).toEqual([]);
-    expect(page()).toContain("The connection has changed");
+    expect(page()).toMatch(CHANGED);
 });
 
 it("asks the host before every write, in case no event came", async () => {
@@ -97,10 +103,10 @@ it("asks the host before every write, in case no event came", async () => {
         active = "b";
         return answer;
     });
-    await press("[role=dialog] button", "Assign roles");
+    await press("[role=dialog] button", "Add roles");
     expect(environments.a.writes).toHaveLength(1);
     expect(environments.b.writes).toEqual([]);
-    expect(page()).toContain("Assigned 1 of 2");
+    expect(page()).toContain("Added 1 of 2");
 });
 
 it("says so when the connection is switched while a change is being sent", async () => {
@@ -109,10 +115,10 @@ it("says so when the connection is switched while a change is being sent", async
         switchTo("b");
         return real(...args);
     });
-    await press("[role=dialog] button", "Assign roles");
+    await press("[role=dialog] button", "Add roles");
     expect(environments.b.writes).toHaveLength(1);
     expect(page()).toContain("It may have reached the other environment");
-    expect(page()).toContain("Assigned 0 of 2");
+    expect(page()).toContain("Added 0 of 2");
 });
 
 it("shows no rows if the connection changed while they were read, with or without an event", async () => {
@@ -142,7 +148,7 @@ it("is not disturbed by news about other connections while it loads", async () =
     await click("Load / Refresh");
     await settle();
     expect(page()).toContain("First team of b");
-    expect(page()).not.toContain("The connection has changed");
+    expect(page()).not.toMatch(CHANGED);
 });
 
 it("can load again after a switch although the host never answers", async () => {
@@ -163,7 +169,7 @@ it("can load again after a switch although the host never answers", async () => 
 it("stays locked while a change is on its way, and says why", async () => {
     await askToAssign();
     replace("associate", () => () => new Promise(() => {}));
-    await press("[role=dialog] button", "Assign roles");
+    await press("[role=dialog] button", "Add roles");
     await act(async () => switchTo("b"));
     await settle();
     expect(loadButton().disabled).toBe(true);
@@ -190,7 +196,7 @@ it("notices that the connection was switched away and back while it read the cur
     });
     await click("Add roles to team(s)");
     expect(document.querySelector("[role=dialog]")).toBeNull();
-    expect(alertText()).toContain("The connection has changed");
+    expect(alertText()).toMatch(CHANGED);
 });
 
 it("asks for no confirmation if the connection changed without an event, before or while it read", async () => {
@@ -200,7 +206,7 @@ it("asks for no confirmation if the connection changed without an event, before 
     await click("Add roles to team(s)");
     expect(environments.b.requests).toEqual([]);
     expect(document.querySelector("[role=dialog]")).toBeNull();
-    expect(alertText()).toContain("The connection has changed");
+    expect(alertText()).toMatch(CHANGED);
 
     active = "a";
     await ask();
@@ -211,7 +217,7 @@ it("asks for no confirmation if the connection changed without an event, before 
     });
     await click("Add roles to team(s)");
     expect(document.querySelector("[role=dialog]")).toBeNull();
-    expect(alertText()).toContain("The connection has changed");
+    expect(alertText()).toMatch(CHANGED);
 });
 
 it("lets the user cancel a load or read that gets no answer, and ignores what comes late", async () => {
@@ -245,13 +251,13 @@ it("says that a file was saved, also if the connection was switched meanwhile", 
 
 it("keeps the result on screen until it is closed", async () => {
     await askToAssign();
-    await press("[role=dialog] button", "Assign roles");
+    await press("[role=dialog] button", "Add roles");
     await act(async () => void document.querySelector("[role=alertdialog]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     await act(async () => document.querySelector<HTMLElement>(".fui-DialogSurface__backdrop")!.click());
     await settle();
-    expect(page()).toContain("Assigned 2 of 2");
+    expect(page()).toContain("Added 2 of 2");
     await press("[role=alertdialog] button", "Close");
-    expect(page()).not.toContain("Assigned 2 of 2");
+    expect(page()).not.toContain("Added 2 of 2");
 });
 
 it("says what to do when a change gets no answer, after a while or once the user cancels", async () => {
@@ -261,11 +267,11 @@ it("says what to do when a change gets no answer, after a while or once the user
     for (const isPatient of [true, false]) {
         await askToAssign();
         replace("associate", () => () => new Promise(() => {}));
-        await press("[role=dialog] button", "Assign roles");
+        await press("[role=dialog] button", "Add roles");
         const text = () => document.querySelector("[role=status]")!.textContent;
         expect(text()).not.toContain("Waiting");
         if (isPatient) await act(async () => timers.at(-1)!());
-        else await click("Cancel remaining changes");
+        else await click("Stop after this change");
         expect(text()).toContain("Waiting for the answer");
         expect(loadButton().disabled).toBe(true);
         await act(async () => root.unmount());
@@ -274,4 +280,70 @@ it("says what to do when a change gets no answer, after a while or once the user
         await act(async () => root.render(<App />));
     }
     spy.mockRestore();
+});
+
+const button = (text: string) => [...document.querySelectorAll("button")].find((candidate) => candidate.textContent === text);
+const environment = () => document.querySelector(".environment")!.textContent;
+
+it("shows the environment before anything is loaded, and marks production", async () => {
+    expect(environment()).toBe("Environment: Env a");
+    expect(button("Add roles to team(s)")!.disabled).toBe(true);
+    const { connections } = window.toolboxAPI;
+    const real = connections.getActiveConnection;
+    connections.getActiveConnection = async () => ({ ...(await real())!, environment: "Production" });
+    await act(async () => switchTo("b"));
+    await settle();
+    expect(environment()).toBe("Environment: Env bProduction");
+});
+
+it("clears rows and checks after a switch, and says how to go on", async () => {
+    await ask();
+    await act(async () => switchTo("b"));
+    await settle();
+    expect(document.querySelectorAll("[role=option]")).toHaveLength(0);
+    expect(page()).toContain("The connection changed to Env b. Click Load / Refresh.");
+    expect(button("Add roles to team(s)")!.disabled).toBe(true);
+    // The ids are the same in both environments, so a check that stayed would show.
+    await click("Load / Refresh");
+    expect(document.querySelectorAll("[role=option]")).toHaveLength(3);
+    expect(document.querySelectorAll("[role=option][aria-selected=true]")).toHaveLength(0);
+});
+
+it("explains what is missing instead of switching the buttons off", async () => {
+    await click("Load / Refresh");
+    await click("Add roles to team(s)");
+    expect(alertText()).toBe("Check at least one team and one role.");
+});
+
+it("starts the confirmation on Cancel", async () => {
+    await askToAssign();
+    expect(document.activeElement!.textContent).toBe("Cancel");
+});
+
+it("keeps the last result to look at and copy, until the next switch", async () => {
+    await askToAssign();
+    await press("[role=dialog] button", "Add roles");
+    await press("[role=alertdialog] button", "Copy");
+    expect(copied).toMatch(/^Finished\nEnvironment: Env a\n.*\nAdded 2 of 2 role assignments\.\n/);
+    expect(copied).toContain("- First team of a + Salesperson (Sales)");
+    await press("[role=alertdialog] button", "Close");
+    await click("Last result");
+    expect(page()).toContain("Added 2 of 2");
+    await press("[role=alertdialog] button", "Close");
+    await act(async () => switchTo("b"));
+    await settle();
+    expect(button("Last result")).toBeUndefined();
+});
+
+it("says next to the buttons how many checked rows the search hides", async () => {
+    await ask();
+    expect(document.querySelector(".hidden-rows")).toBeNull();
+    const search = document.querySelector<HTMLInputElement>('input[aria-label="Search teams"]')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "second");
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(document.querySelector(".hidden-rows")!.textContent).toBe("1 checked row is hidden by the search.");
+    await click("Add roles to team(s)");
+    expect(document.querySelector("[role=dialog]")!.textContent).toContain("1 checked row is hidden by the search. It is included.");
 });
