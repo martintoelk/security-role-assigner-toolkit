@@ -37,9 +37,14 @@ export interface Item {
 type HasId = { id: string };
 
 export interface Rules {
-    /** What a row has after a tick. Without it a tick gives or takes just this one. Also decides what is left after a rebase. */
+    /** What a row has after a tick. Without it a tick gives or takes just this one. */
     tick?: (row: Row, saved: Row, what: HasId, isOn: boolean, who: HasId) => Row;
-    /** The parts of something that is new, such as the own business unit. */
+    /**
+     * What is left of a row after a rebase, where the changes and somebody else's can have led to what no tick could give:
+     * "Everyone" beside single roles, or two connections of one connector. Added: what this draft gives and gave.
+     */
+    settle?: (row: Row, next: Row, added: readonly string[]) => Row;
+    /** The parts of something that is new. Must be the own ones, such as the own business unit, because "Same as..." goes by it. */
     fresh?: (who: Item, what: Item) => Parts;
     /** How many changes these are to the person who confirms them. Without it every part counts. */
     count?: (changes: Change[]) => number;
@@ -91,23 +96,13 @@ export function withParts(saved: Rows, draft: Rows, who: Item, whatId: string, p
 /**
  * The same changes on newly read rows. Always use it when saved changes: the draft holds whole rows, so with it alone a role
  * that somebody else has given meanwhile would look like one to take away. Rows and roles that are gone are dropped.
- * With a tick rule each change is a tick again, so that a row never gets what no tick could give it: "Everyone" beside a
- * role that somebody else has just added, or two connections of one connector.
+ * Where some exclude each other, rules.settle has the last word.
  */
 export function rebase(saved: Rows, draft: Rows, next: Rows, isThere: (id: string) => boolean = () => true, rules: Rules = {}): Rows {
     let result: Rows = new Map();
     for (const [id, wanted] of draft) {
         if (!isThere(id)) continue;
         const before = rowOf(saved, id);
-        if (rules.tick) {
-            const isOther = (from: Row, than: Row) => [...from.keys()].filter((whatId) => !than.has(whatId) && isThere(whatId));
-            const [gone, added] = [isOther(before, wanted), isOther(wanted, before)];
-            let ticked = rowOf(next, id);
-            for (const whatId of gone) if (ticked.has(whatId)) ticked = rules.tick(ticked, rowOf(next, id), { id: whatId }, false, { id });
-            for (const whatId of added) if (!ticked.has(whatId)) ticked = rules.tick(ticked, rowOf(next, id), { id: whatId }, true, { id });
-            result = withRow(next, result, id, ticked);
-            continue;
-        }
         const row = new Map(rowOf(next, id));
         for (const whatId of new Set([...before.keys(), ...wanted.keys()])) {
             if (!isThere(whatId)) continue;
@@ -118,7 +113,8 @@ export function rebase(saved: Rows, draft: Rows, next: Rows, isThere: (id: strin
             if (parts.length) row.set(whatId, parts);
             else row.delete(whatId);
         }
-        result = withRow(next, result, id, row);
+        const added = [...wanted.keys()].filter((whatId) => !before.has(whatId) && isThere(whatId));
+        result = withRow(next, result, id, rules.settle?.(row, rowOf(next, id), added) ?? row);
     }
     return result;
 }

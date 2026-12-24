@@ -44,6 +44,8 @@ export const managerRules: Rules = {
         } else next.delete(what.id);
         return next.size === 0 && saved.has(EVERYONE) ? saved : next;
     },
+    // Nobody is shut out who was let in meanwhile, and nobody new is needed beside everyone.
+    settle: (row) => (row.has(EVERYONE) ? new Map([[EVERYONE, ON]]) : row),
     count: () => 1,
 };
 const closing = (saved: Rows, draft: Rows, items: Item[]) => items.filter((item) => rowOf(saved, item.id).has(EVERYONE) && draft.has(item.id) && !draft.get(item.id)!.has(EVERYONE));
@@ -122,6 +124,8 @@ export const moverRules = (typeOf: (connection: string) => string | undefined): 
         const next = new Map([...row].filter(([id]) => !isSame(id)));
         return next.set(isOn ? what.id : before, ON);
     },
+    // Starts from what it has now: it can have moved meanwhile, or no longer use the connector.
+    settle: (_row, next, added) => added.reduce<Row>((row, id) => ([...next.keys()].some((has) => typeOf(has) === typeOf(id)) ? new Map([...row].filter(([has]) => typeOf(has) !== typeOf(id))).set(id, ON) : row), next),
     count: (changes) => changes.filter((change) => change.isAdded).length,
     isSwap: (left, right) => typeOf(left.id) === typeOf(right.id),
 });

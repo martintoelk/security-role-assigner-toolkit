@@ -139,8 +139,10 @@ th[aria-sort=ascending] button, th[aria-sort=descending] button { color: var(--i
 .tick { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 34px; padding: 5px 0 5px 12px; color: var(--ink); }
 .tick:focus-visible { outline: none; }
 .r:has(.tick:focus-visible) { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: 8px; }
-.tick b { font-weight: 550; overflow-wrap: anywhere; }
-.tick em { font-style: normal; color: var(--ink2); white-space: nowrap; }
+.tick > span:not(.box) { min-width: 0; }
+.tick b { margin-right: 10px; font-weight: 550; overflow-wrap: anywhere; }
+/* beside the name, or below it where there is no room */
+.tick em { display: inline-block; font-style: normal; color: var(--ink2); }
 .plus .tick em { color: var(--add); font-weight: 600; }
 .less .tick em { color: var(--cut); font-weight: 600; }
 .less .tick b { text-decoration: line-through; }
@@ -219,9 +221,6 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 10px; padding: 
 @media (max-width: 1080px) {
   .panes { grid-template-columns: 1fr 1.8fr; }
   .panes[data-lead=who] { grid-template-columns: 1.8fr 1fr; }
-  .tick { display: grid; grid-template-columns: 18px 1fr; gap: 0 12px; }
-  .tick em { grid-column: 2; white-space: normal; }
-  .tick em:empty { display: none; }
   .tick.name { display: flex; flex-wrap: wrap; }
   .opt { flex-wrap: wrap; column-gap: 10px; row-gap: 0; }
   .opt span:first-child { flex: 1 0 min(11em, 60%); }

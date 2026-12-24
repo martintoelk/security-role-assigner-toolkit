@@ -330,7 +330,10 @@ export function Mirror(props: MirrorProps) {
         // In the tree the kind of a row says more than anything else.
         return tree ? [name, ...own.slice(0, 1), ...also, ...own.slice(1)] : [name, ...also, ...own, ...from];
     }
-    const countIn = (item: Item) => (have.get(item.id) ?? []).filter((one) => one.one === tab.one).length;
+    // A function, because the rows are sorted by it further up.
+    function countIn(item: Item) {
+        return (have.get(item.id) ?? []).filter((one) => one.one === tab.one).length;
+    }
     function partText(fact: Fact): string {
         const wanted = fact.wanted.filter((one) => one !== undefined);
         if (!parts || !wanted.length) return "";
@@ -606,10 +609,12 @@ export function Mirror(props: MirrorProps) {
                     <Icon name="check" className="y" />
                     <Icon name="minus" className="m" />
                 </span>
-                <b>
-                    <Marked text={fact.item.name} search={find[other(lead!)]} />
-                </b>
-                <em className={word.isLoss ? "bad" : undefined}>{word.text}</em>
+                <span>
+                    <b>
+                        <Marked text={fact.item.name} search={find[other(lead!)]} />
+                    </b>{" "}
+                    <em className={word.isLoss ? "bad" : undefined}>{word.text}</em>
+                </span>
             </button>
         );
     };

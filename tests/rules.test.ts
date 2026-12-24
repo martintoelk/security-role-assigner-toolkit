@@ -25,7 +25,8 @@ describe("rebase", () => {
         };
         // Somebody has added a role, opened it to everyone, or closed it.
         expect(again(managerRules, ["a"], [EVERYONE], ["a", "b"])).toEqual([EVERYONE]);
-        expect(again(managerRules, ["a"], ["a", "c"], [EVERYONE])).toEqual(["c"]);
+        expect(again(managerRules, ["a"], ["a", "c"], [EVERYONE])).toEqual(["as saved"]);
+        expect(again(managerRules, ["a"], ["c"], [EVERYONE])).toEqual(["as saved"]);
         expect(again(managerRules, [EVERYONE], ["a"], ["b"])).toEqual(["b", "a"]);
         expect(again(managerRules, [EVERYONE], [], ["b"])).toEqual(["as saved"]);
         // Somebody has moved the flow to another connection, to the same one, or away from the connector.
