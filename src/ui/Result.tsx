@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { DialogFrame, Lines, Message, type Line, type Tone } from "./Frame";
-import type { Connection } from "./useHost";
+import { DialogFrame, Lines, Message, type Connection, type Line, type Tone } from "./Frame";
+
+// What happened. Same file in every web tool: change it in the design, not here.
 
 export interface Summary {
     title: string;
@@ -31,12 +32,6 @@ export function explain(error: string): string {
 export const asText = ({ summary: { title, text, sections }, connection, when }: Omit<Result, "isOpen">): string =>
     [title, `Environment: ${connection.name}`, when, text, ...sections.flatMap((section) => ["", `${section.title}:`, ...section.lines.map((line) => `- ${typeof line === "string" ? line : line.text}`)])].join("\n");
 
-/**
- * A ref for the Cancel button of a confirmation, so that Enter changes nothing. Fluent itself focuses
- * the first control of a dialog, which is why this waits for a moment.
- */
-export const focusFirst = (button: HTMLElement | null) => void (button && setTimeout(() => button.focus()));
-
 /** Neither Escape nor a click beside it can throw the result away. */
 export function ResultDialog({ result, onClose }: { result: Result; onClose: () => void }) {
     const [copied, setCopied] = useState("");
@@ -57,7 +52,7 @@ export function ResultDialog({ result, onClose }: { result: Result; onClose: () 
                     <button type="button" className="btn" onClick={() => void copy()}>
                         Copy
                     </button>
-                    <button type="button" className="btn primary push" ref={focusFirst} onClick={onClose}>
+                    <button type="button" className="btn dark" onClick={onClose}>
                         Close
                     </button>
                 </>
@@ -82,7 +77,7 @@ export function ResultLine({ result, onShow }: { result: Result; onShow: (button
     return (
         <Message tone={result.summary.tone} key={result.when}>
             {result.summary.text} {result.connection.name}, {result.when}.
-            <button type="button" className="btn link" onClick={(event) => onShow(event.currentTarget)}>
+            <button type="button" className="link" onClick={(event) => onShow(event.currentTarget)}>
                 Show result
             </button>
         </Message>

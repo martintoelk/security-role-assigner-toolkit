@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applyOperations, loadBusinessUnitMode, loadHeldRoles, loadRoleData } from "../src/data/dataverse";
-import type { Operation } from "../src/domain/plan";
+import type { Operation } from "../src/domain/assignments";
 import type { SecurityRole, Target } from "../src/domain/types";
 import { businessUnit, FakeHost, guid } from "./fakeHost";
 
@@ -81,6 +81,15 @@ describe("loadHeldRoles", () => {
 });
 
 describe("applyOperations", () => {
+    it("keeps the old copy if the one from the other business unit could not be given", async () => {
+        const host = new FakeHost().install();
+        const other = { ...role, id: "other-copy" };
+        host.refuse = () => "Error: 0x80040220: Not allowed.";
+        const { results } = await applyOperations([add(team), { action: "remove", target: team, role: other }], { checkBeforeWrite, isValid });
+        expect(host.writes.some(([kind]) => kind === "disassociate")).toBe(false);
+        expect(results.map((result) => result.error)).toEqual([expect.anything(), expect.stringContaining("Not taken away")]);
+    });
+
     it("uses the right relationship for teams and users", async () => {
         const host = new FakeHost().install();
         const onProgress = vi.fn();

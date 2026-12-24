@@ -1,44 +1,52 @@
-import { Dialog, DialogSurface, ProgressBar, Spinner, useFocusFinders } from "@fluentui/react-components";
-import { createContext, useContext, useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
-import type { Connection } from "./useHost";
+import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { Icon } from "./Icon";
+import { useModal } from "./modal";
 
-// The parts of the shared add-on design that every tool has. Same file in every web tool: change it in the design, not here.
+// The parts around the two lists that every tool has. Same file in every web tool: change it in the design, not here.
+
+/** The environment that something is about. */
+export interface Connection {
+    name: string;
+    url: string;
+    environment: string;
+}
 
 const isProduction = (connection?: Connection) => connection?.environment === "Production";
-const ProductionMark = () => <span className="production-mark">Production</span>;
+export const ProductionMark = () => <span className="production-mark">PRODUCTION</span>;
 
-const Glyph = ({ path }: { path: string }) => (
-    <svg className="glyph" viewBox="0 0 12 12" aria-hidden="true">
-        <path d={path} />
-    </svg>
-);
-/** Access that is gained, and access that is lost. */
-export const Plus = () => <Glyph path="M2 6h8M6 2v8" />;
-export const Minus = () => <Glyph path="M2 6h8" />;
+/** The red band. In every tool that writes, as long as it is connected to Production. */
+export const ProductionBand = ({ connection }: { connection?: Connection }) =>
+    isProduction(connection) ? (
+        <div className="band">
+            <Icon name="warning" />
+            PRODUCTION, {connection!.name}
+        </div>
+    ) : null;
 
-/** The number of rows behind the name of a list. Nothing while there is no list. */
-export const Count = ({ shown, total }: { shown: number; total: number }) => (total ? <span className="count">{shown === total ? total.toLocaleString() : `${shown.toLocaleString()} of ${total.toLocaleString()}`}</span> : null);
-
-/** What helps with the list below. Children come first. */
-export function ListHelpers({ onSelectAll, onClear, children }: { onSelectAll: () => void; onClear: () => void; children?: ReactNode }) {
+/** Always on top, and always the same: name of the tool, environment, options of the tool, Load / Refresh. */
+export function Header({ title, connection, isEmpty, onLoad, children }: { title: string; connection?: Connection; /** Nothing is loaded yet: then loading is the next step. */ isEmpty?: boolean; onLoad: () => void; children?: ReactNode }) {
     return (
-        <span className="push">
-            {children}
-            <button type="button" className="btn link" title="Checks the rows shown." onClick={onSelectAll}>
-                Select all
-            </button>
-            <button type="button" className="btn link" title="Also clears rows that are hidden." onClick={onClear}>
-                Clear
-            </button>
-        </span>
+        <header>
+            <ProductionBand connection={connection} />
+            <div className="bar">
+                <h1>{title}</h1>
+                <span className="environment" title={connection?.url}>
+                    <span className="sr-only">Environment: </span>
+                    {!connection ? "Not connected" : connection.name.toLowerCase().includes(connection.environment.toLowerCase()) ? connection.name : `${connection.name}, ${connection.environment}`}
+                </span>
+                {children}
+                <button type="button" className={isEmpty ? "btn dark push" : "btn push"} id="load" onClick={onLoad}>
+                    Load / Refresh
+                </button>
+            </div>
+        </header>
     );
 }
 
 export type Tone = "error" | "warning" | "done" | "info";
 
 /**
- * One sentence about the whole tool, between the toolbar and the lists. It comes into view, because in a small
- * window the button that caused it is far below. Give it another key to have the same sentence announced again.
+ * One sentence about the whole tool, below the headline. Give it another key to have the same sentence announced again.
  * done: something was changed or saved. info: nothing was wrong and nothing was changed.
  */
 export function Message({ tone, children }: { tone: Tone; children: ReactNode }) {
@@ -55,181 +63,207 @@ export function Message({ tone, children }: { tone: Tone; children: ReactNode })
     );
 }
 
-interface BarProps {
-    headline: string;
-    detail: string;
-    connection?: Connection;
-    /** For a tool that never writes. The bar is red only where something in Production can be changed. */
-    isReadOnly?: boolean;
-    children: ReactNode;
-}
-
-/** What is checked or shown, in which environment, and what can be done with it. */
-export function ActionBar({ headline, detail, connection, isReadOnly, children }: BarProps) {
-    // Keeps Fluent's focus manager alive. Otherwise it ends with the last dialog, before it has shown the page to
-    // screen readers again, and #root stays aria-hidden. The bar is the part that is always on screen.
-    useFocusFinders();
-    const isRed = isProduction(connection) && !isReadOnly;
-    return (
-        <footer className={isRed ? "action-bar production" : "action-bar"}>
-            <p className="say">
-                <strong>
-                    {isRed && <ProductionMark />}
-                    <span role="status">{headline}</span>
-                </strong>
-                <span>
-                    {connection && `${connection.name}. `}
-                    {detail}
-                </span>
-            </p>
-            <div className="actions">{children}</div>
-        </footer>
-    );
-}
-
-/** An action in the bar. While it can't work yet it looks so, but can still be pressed: onClick then says what is missing. */
-export const BarButton = ({ isReady, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { isReady: boolean }) => <button type="button" className="btn" aria-disabled={!isReady} {...rest} />;
-
-/** Ids of what a screen reader has to say when a question opens: where, and the warnings. */
-const Described = createContext("");
-
 interface FrameProps {
     title: string;
     /** The environment that the question or the result is about. */
     connection: Connection;
     /** Name of the scrolling part for screen readers. */
     label: string;
+    /** One line below the title that says what is at stake. */
+    text?: string;
     /** What happened since the dialog opened. */
     status?: string;
-    /** Left out for a dialog that neither Escape nor a click beside it may close. */
+    /** Left out for a dialog that Escape may not close. */
     onClose?: () => void;
     buttons: ReactNode;
     children: ReactNode;
 }
 
-/** Every dialog in the same order: question, environment, details, buttons. */
-export function DialogFrame({ title, connection, label, status, onClose, buttons, children }: FrameProps) {
+/** Every dialog in the same order: question, what is at stake, environment, details, buttons. The focus starts on the question. */
+export function DialogFrame({ title, connection, label, text, status, onClose, buttons, children }: FrameProps) {
     const id = useId();
-    const surface = useRef<HTMLDivElement>(null);
-    // In a low window the whole dialog scrolls, and the focus would scroll the question and the environment away.
-    useEffect(() => {
-        if (surface.current) surface.current.scrollTop = 0;
-    }, []);
+    const dialog = useRef<HTMLDialogElement>(null);
+    const question = useRef<HTMLHeadingElement>(null);
+    useModal(dialog, question);
     return (
-        <Dialog open modalType={onClose ? "modal" : "alert"} onOpenChange={onClose}>
-            <DialogSurface ref={surface} className="dialog" aria-labelledby={`${id}title`} aria-describedby={`${id}where ${id}notes`}>
-                <h2 className="title" id={`${id}title`}>
+        <dialog
+            ref={dialog}
+            aria-labelledby={`${id}title`}
+            aria-describedby={`${id}text`}
+            onCancel={(event) => {
+                event.preventDefault();
+                onClose?.();
+            }}
+            // Chrome closes a dialog by itself when Escape is pressed twice. Whether it is open is decided here.
+            onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                // The tool below has a meaning for Escape too.
+                event.stopPropagation();
+                onClose?.();
+            }}
+        >
+            <div className="top">
+                <h2 id={`${id}title`} tabIndex={-1} ref={question}>
                     {title}
                 </h2>
-                <p className={isProduction(connection) ? "where production" : "where"} id={`${id}where`}>
-                    {isProduction(connection) ? <ProductionMark /> : `${connection.environment}: `}
-                    <strong>{connection.name}</strong>
-                    <span className="url">{connection.url}</span>
-                </p>
-                <div className="details" tabIndex={0} role="region" aria-label={label}>
-                    <Described.Provider value={`${id}notes`}>{children}</Described.Provider>
+                <div id={`${id}text`}>
+                    {text && <p>{text}</p>}
+                    <p className="where">
+                        {isProduction(connection) ? <ProductionMark /> : `${connection.environment}: `}
+                        <strong>{connection.name}</strong>
+                        <span className="url">{connection.url}</span>
+                    </p>
                 </div>
-                {status && <p role="status">{status}</p>}
-                <div className="buttons">{buttons}</div>
-            </DialogSurface>
-        </Dialog>
+            </div>
+            <div className="diff" tabIndex={0} role="region" aria-label={label}>
+                {children}
+            </div>
+            {status && (
+                <p className="status" role="status">
+                    {status}
+                </p>
+            )}
+            <div className="buttons">{buttons}</div>
+        </dialog>
     );
 }
 
-/** The button that does it. It repeats the verb of the question, and shows if access is given or taken. */
-export function ConfirmButton({ change, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { change?: "gain" | "loss" }) {
-    return (
-        <button type="button" className={change === "loss" ? "btn primary loss" : "btn primary"} {...rest}>
-            {change && (change === "gain" ? <Plus /> : <Minus />)}
-            {children}
-        </button>
-    );
+/** The button that writes. It names the environment, and is red in Production. */
+export const ApplyButton = ({ connection, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { connection: Connection }) => (
+    <button type="button" className={isProduction(connection) ? "btn red" : "btn dark"} {...rest}>
+        Apply to {isProduction(connection) ? "PRODUCTION" : connection.name}
+    </button>
+);
+
+/** Before and after of one team, form or flow. */
+export interface Reviewed {
+    id: string;
+    name: string;
+    note: string;
+    added: { name: string; note?: string }[];
+    removed: { name: string; note?: string }[];
+    /** What stays, as one sentence. */
+    kept?: string;
 }
 
-/** One line of a question or a result. A change says in front if access is given or taken. */
-export type Line = string | { change: "gain" | "loss"; text: string };
+/** Nobody reads more, and drawing them would take seconds. */
+const LIMIT = 500;
 
-export function Lines({ lines }: { lines: Line[] }) {
-    return (
-        <ul className="changes">
-            {lines.map((line, index) => (
-                <li className="line" key={index}>
-                    {typeof line === "string" ? (
-                        line
-                    ) : (
-                        <>
-                            <span className={`tag ${line.change}`}>
-                                {line.change === "gain" ? <Plus /> : <Minus />}
-                                {line.change === "gain" ? "Add" : "Remove"}
-                            </span>
-                            <span>{line.text}</span>
-                        </>
-                    )}
-                </li>
-            ))}
-        </ul>
+export function Review({ list }: { list: readonly Reviewed[] }) {
+    const line = (sign: "+" | "−", { name, note }: { name: string; note?: string }) => (
+        <li className={sign === "+" ? "p" : "m"} key={sign + name + (note ?? "")}>
+            <span aria-hidden="true">{sign}</span>
+            <span>
+                <span className="sr-only">{sign === "+" ? "Add " : "Remove "}</span>
+                {name}
+            </span>
+            <span>{note}</span>
+        </li>
     );
-}
-
-/** What a question has to say before the list of changes. */
-export function Notes({ warnings, notes }: { warnings: string[]; notes: string[] }) {
-    const id = useContext(Described);
     return (
         <>
-            {warnings.length > 0 && (
-                <div className="message warning" id={id}>
-                    {warnings.map((warning) => (
-                        <p key={warning}>
-                            <strong>Warning:</strong> {warning}
-                        </p>
-                    ))}
+            {list.slice(0, LIMIT).map(({ id, name, note, added, removed, kept }) => (
+                <div key={id}>
+                    <h3>
+                        {name}
+                        <span>{note}</span>
+                    </h3>
+                    <ul>
+                        {added.map((entry) => line("+", entry))}
+                        {removed.map((entry) => line("−", entry))}
+                        {kept && <li className="s">{kept}</li>}
+                    </ul>
                 </div>
-            )}
-            {notes.map((note) => (
-                <p key={note}>{note}</p>
             ))}
+            {list.length > LIMIT && <p>...and {(list.length - LIMIT).toLocaleString()} more</p>}
         </>
     );
 }
 
+/** One line of a result. A change says in front if access is given or taken. */
+export type Line = string | { change: "gain" | "loss"; text: string };
+
+export const Lines = ({ lines }: { lines: readonly Line[] }) => (
+    <ul className="changes">
+        {lines.map((line, index) => (
+            <li className="line" key={index}>
+                {typeof line === "string" ? (
+                    line
+                ) : (
+                    <>
+                        <span className={`tag ${line.change}`}>{line.change === "gain" ? "+ Add" : "− Remove"}</span>
+                        <span>{line.text}</span>
+                    </>
+                )}
+            </li>
+        ))}
+    </ul>
+);
+
+/** What a question has to say before the list of changes. */
+export const Notes = ({ warnings, notes }: { warnings: readonly string[]; notes: readonly string[] }) => (
+    <>
+        {warnings.length > 0 && (
+            <div className="message warning">
+                {warnings.map((warning) => (
+                    <p key={warning}>
+                        <strong>Warning:</strong> {warning}
+                    </p>
+                ))}
+            </div>
+        )}
+        {notes.map((note) => (
+            <p key={note}>{note}</p>
+        ))}
+    </>
+);
+
 interface BusyProps {
-    /** What is running, such as "Adding roles". */
+    /** What is running, such as "Applying". */
     label: string;
     /** Name of the environment it is about. */
     environment?: string;
     /** What the user has to know while it runs, for example that an answer takes long. */
     note?: string;
-    progress?: { completed: number; total: number; left?: string };
+    /** item: what is being changed right now. */
+    progress?: { completed: number; total: number; left?: string; item?: string };
     /** Stops or cancels. isWaiting: it was pressed and waits for the change that is already on its way. */
     action?: { label: string; onClick: () => void; isWaiting?: boolean };
 }
 
 /** Covers the tool while something runs. Only the label and the note are announced, not every single step. */
 export function Busy({ label, environment = "not connected", note, progress, action }: BusyProps) {
+    const id = useId();
+    const dialog = useRef<HTMLDialogElement>(null);
+    const title = useRef<HTMLHeadingElement>(null);
+    useModal(dialog, title);
     return (
-        <div className="busy">
-            <div>
-                {!progress && <Spinner aria-hidden="true" />}
-                <div role="status">
-                    <strong>{label}</strong>
-                    {note && <p>{note}</p>}
-                </div>
+        <dialog className="busy" ref={dialog} aria-labelledby={id} onCancel={(event) => event.preventDefault()} onKeyDown={(event) => event.key === "Escape" && event.preventDefault()}>
+            <div className="top">
+                <h2 id={id} tabIndex={-1} ref={title}>
+                    {label}
+                </h2>
                 <p>Environment: {environment}</p>
+            </div>
+            <div className="diff">
+                <progress aria-label={label} value={progress?.completed} max={progress?.total ?? 1} />
                 {progress && (
-                    <>
-                        <ProgressBar aria-label={label} value={progress.completed} max={progress.total} />
-                        <p>
-                            {progress.completed.toLocaleString()} of {progress.total.toLocaleString()}
-                            {progress.left && `, about ${progress.left} left`}
-                        </p>
-                    </>
+                    <p>
+                        {progress.completed.toLocaleString()} of {progress.total.toLocaleString()}
+                        {progress.left && `, about ${progress.left} left`}
+                        {progress.item && `. Now: ${progress.item}`}
+                    </p>
                 )}
-                {action && (
-                    <button type="button" className="btn" autoFocus={Boolean(progress)} aria-disabled={action.isWaiting} onClick={action.onClick}>
+                <p role="status">{note}</p>
+            </div>
+            {action && (
+                <div className="buttons">
+                    <button type="button" className="btn" aria-disabled={action.isWaiting} onClick={() => !action.isWaiting && action.onClick()}>
                         {action.label}
                     </button>
-                )}
-            </div>
-        </div>
+                </div>
+            )}
+        </dialog>
     );
 }

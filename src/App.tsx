@@ -1,103 +1,68 @@
-import { FluentProvider, Tab, TabList } from "@fluentui/react-components";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { applyOperations, loadHeldRoles, loadRoleData } from "./data/dataverse";
 import { message } from "./data/query";
-import { planChanges, type Plan } from "./domain/plan";
-import { parseTakeOver, rowsFor, type TakeOver } from "./domain/takeOver";
-import { onePerRole, type BusinessUnitMode, type ChangeAction, type HeldRoles, type RoleData, type SecurityRole, type Target, type TargetType } from "./domain/types";
-import { openInInspector } from "./ui/inspector";
-import { confirmation, hiddenText, nothingToChange, otherCopies, summarize, type Confirmation } from "./ui/messages";
-import { Environment } from "./ui/Environment";
-import { ActionBar, BarButton, Busy, ConfirmButton, Count, DialogFrame, Lines, ListHelpers, Message, Minus, Notes, Plus, type Tone } from "./ui/Frame";
-import { focusFirst, ResultDialog, ResultLine, type Result } from "./ui/Result";
-import { SelectionList, type Column } from "./ui/SelectionList";
-import { themes } from "./ui/theme";
+import { indexRoles, planChanges, roleItems, targetItems, toRows, withWritten, type Plan } from "./domain/assignments";
 import type { JobKind } from "./domain/session";
+import { parseTakeOver, rowsFor, type TakeOver } from "./domain/takeOver";
+import type { BusinessUnitMode, HeldRoles, RoleData, Target } from "./domain/types";
+import { ApplyButton, Busy, DialogFrame, Header, Message, Notes, Review, type Tone } from "./ui/Frame";
+import { openInInspector } from "./ui/inspector";
+import { leftOut, question, summarize, type Question } from "./ui/messages";
+import { plural, rebase, tally, type Item, type Rows, type Rules } from "./ui/rules";
+import { Mirror, type MirrorProps, type Tab } from "./ui/Mirror";
+import { ResultDialog, ResultLine, type Result } from "./ui/Result";
 import { Cancelled, CHANGED, changedTo, useConnection, useSession, useTheme, useWaitingText, type Connection, type Job } from "./ui/useHost";
+import { assignerWords } from "./ui/words";
 
 interface Data extends RoleData {
     connection: Connection;
 }
 
 interface Pending {
-    action: ChangeAction;
     connection: Connection;
     plan: Plan;
+    /** What the changed teams and users hold, read for this question. */
     held: HeldRoles;
-    confirmation: Confirmation;
+    question: Question;
 }
 
 interface Progress {
     completed: number;
     total: number;
     startedAt: number;
+    items: string[];
     stopping?: boolean;
 }
 
-const NONE: ReadonlySet<string> = new Set();
+const NONE: Rows = new Map();
 const MODE_LABEL: Record<BusinessUnitMode, string> = { modernized: "modernized", classic: "classic", unknown: "could not be read" };
-
-const ROLE_COLUMNS: Column<SecurityRole>[] = [
-    { header: "Security Role", width: "1.4fr", isName: true, value: (role) => role.name },
-    { header: "Business Unit", width: "1fr", value: (role) => role.businessUnitName },
-];
-const CLASSIC_ROLE_COLUMNS = ROLE_COLUMNS.slice(0, 1);
-const TARGET_COLUMNS: Record<TargetType, Column<Target>[]> = {
-    team: [
-        { header: "Team", width: "1.4fr", isName: true, value: (team) => team.name },
-        { header: "Business Unit", width: "1fr", value: (team) => team.businessUnitName },
-        { header: "Type", width: "0.7fr", isOptional: true, value: (team) => team.teamType },
-    ],
-    user: [
-        { header: "User", width: "1.4fr", isName: true, value: (user) => user.name },
-        { header: "Business Unit", width: "1fr", value: (user) => user.businessUnitName },
-        { header: "Disabled", width: "70px", value: (user) => (user.isDisabled ? "Yes" : "") },
-    ],
-};
-
-const matches = (filter: string, ...fields: string[]) => {
-    const query = filter.trim().toLocaleLowerCase();
-    return !query || fields.some((field) => field.toLocaleLowerCase().includes(query));
-};
-const toggled = (current: ReadonlySet<string>, ids: string[], checked: boolean): ReadonlySet<string> => {
-    const next = new Set(current);
-    ids.forEach((id) => (checked ? next.add(id) : next.delete(id)));
-    return next;
-};
-const countOf = (count: number, noun: string) => `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
 const notFound = (missing: number) => (missing === 1 ? "1 more role was sent, but not found here. Click Load / Refresh if it is new." : `${missing.toLocaleString()} more roles were sent, but not found here. Click Load / Refresh if they are new.`);
 const timeLeft = ({ completed, total, startedAt }: Progress) => {
     const seconds = Math.ceil(((Date.now() - startedAt) / completed) * (total - completed) / 1000);
     return seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
 };
+/** To the sentence, once a dialog has let go of the focus. */
+const focusSentence = () => setTimeout(() => document.getElementById("say")?.focus());
 
 export default function App() {
-    const theme = useTheme();
+    useTheme();
     const [loaded, setLoaded] = useState<Data>();
-    const [type, setType] = useState<TargetType>("team");
-    const [roleFilter, setRoleFilter] = useState("");
-    const [targetFilter, setTargetFilter] = useState("");
-    const [checkedRoleIds, setCheckedRoleIds] = useState(NONE);
-    const [checkedTargetIds, setCheckedTargetIds] = useState(NONE);
+    const [draft, setDraft] = useState<Rows>(NONE);
     const [ignoreAgentTeams, setIgnoreAgentTeams] = useState(true);
-    const [allBusinessUnits, setAllBusinessUnits] = useState(false);
     const [busy, setBusy] = useState("");
     const [progress, setProgress] = useState<Progress>();
     const [problem, setProblem] = useState<{ text: string; tone: Tone; key: number }>();
-    const error = problem?.tone === "error" ? problem.text : "";
     /** Every call is a new message, so that the same sentence is announced again. */
-    const setError = (text: string, tone: Tone = "error") => setProblem((current) => (text ? { text, tone, key: (current?.key ?? 0) + 1 } : undefined));
+    const say = (text: string, tone: Tone = "error") => setProblem((current) => (text ? { text, tone, key: (current?.key ?? 0) + 1 } : undefined));
     const [pending, setPending] = useState<Pending>();
     /** The latest result, and whether it is on screen. It can be opened again until the next change or switch. */
     const [result, setResult] = useState<Result>();
-    const [backup, setBackup] = useState("");
     /** Roles the Role Inspector has sent. They wait until the lists are there and nothing else is going on. */
     const [takeOver, setTakeOver] = useState<TakeOver>();
-    const [notice, setNotice] = useState("");
+    const [opening, setOpening] = useState<MirrorProps["opening"]>();
+    /** The business units that the sent roles are from, by role. */
+    const [sentFrom, setSentFrom] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
     const cancel = useRef<AbortController>();
-    const main = useRef<HTMLElement>(null);
-    const actionButton = useRef<HTMLButtonElement | null>(null);
-    const loadButton = useRef<HTMLButtonElement>(null);
     const session = useSession();
     const connectionChanged = session.phase === "stale";
     const connection = useConnection(session.phase);
@@ -108,38 +73,65 @@ export default function App() {
     const waitingText = useWaitingText({ isWriting: Boolean(progress), isSwitched: session.isSwitchedWrite, isStopping: Boolean(progress?.stopping), progress: progress?.completed });
 
     const isClassic = data?.businessUnitMode === "classic";
-    const roles = useMemo(() => (data ? (isClassic ? onePerRole(data.roles) : data.roles) : []), [data, isClassic]);
-    const targets = useMemo(() => (data ? (type === "user" ? data.users : data.teams.filter((team) => !(ignoreAgentTeams && team.isAgentTeam))) : []), [data, type, ignoreAgentTeams]);
-    const shownRoles = useMemo(() => roles.filter((role) => matches(roleFilter, role.name, isClassic ? "" : role.businessUnitName)), [roles, isClassic, roleFilter]);
-    const shownTargets = useMemo(() => targets.filter((target) => matches(targetFilter, target.name, target.businessUnitName)), [targets, targetFilter]);
-    const checkedRoles = useMemo(() => roles.filter((role) => checkedRoleIds.has(role.id)), [roles, checkedRoleIds]);
-    // Only the list on screen counts: users checked earlier never join a change to teams.
-    const checkedTargets = useMemo(() => targets.filter((target) => checkedTargetIds.has(target.id)), [targets, checkedTargetIds]);
+    const index = useMemo(() => indexRoles(data?.roles ?? []), [data?.roles]);
+    const saved = useMemo(() => toRows(data?.held ?? new Map(), index), [data?.held, index]);
+    const roles = useMemo(() => roleItems(data?.roles ?? []), [data?.roles]);
+    const teams = useMemo(() => targetItems(data?.teams ?? [], data?.members), [data?.teams, data?.members]);
+    const users = useMemo(() => targetItems(data?.users ?? []), [data?.users]);
+    const targets = useMemo(() => new Map([...(data?.teams ?? []), ...(data?.users ?? [])].map((target) => [target.id, target])), [data?.teams, data?.users]);
+    const businessUnits = useMemo(() => new Map((data?.roles ?? []).map((role) => [role.businessUnitId, role.businessUnitName])), [data?.roles]);
+    // A team with changes stays, so that nothing is written that is not on screen.
+    const shownTeams = useMemo(() => teams.filter((team) => !(ignoreAgentTeams && targets.get(team.id)!.isAgentTeam && !draft.has(team.id))), [teams, targets, ignoreAgentTeams, draft]);
+
+    const tabs = useMemo((): Tab[] => {
+        const unit = { header: "Business unit", width: "150px", value: (item: Item) => item.group ?? "" };
+        const people = { header: "People", width: "78px", value: (item: Item) => item.people ?? 0 };
+        return [
+            { id: "teams", label: "Teams", one: "team", items: shownTeams, filter: "All business units", columns: [...(data?.members ? [people] : []), unit] },
+            { id: "users", label: "Users", one: "user", items: users, filter: "All business units", columns: [unit] },
+        ];
+    }, [shownTeams, users, targets, data?.members]);
+
+    const rules = useMemo(
+        (): Rules => ({
+            // From the own business unit, unless the Role Inspector has sent it from another one.
+            fresh: (who, role) => {
+                const own = targets.get(who.id)!.businessUnitId;
+                const sent = !isClassic && sentFrom.get(role.id);
+                return sent || [isClassic || index.copyIn(role.id, own) ? own : index.copiesOf(role.id)[0].businessUnitId];
+            },
+        }),
+        [targets, index, isClassic, sentFrom],
+    );
+    const parts = useMemo(
+        (): MirrorProps["parts"] =>
+            // With classic business units it always comes from the own one.
+            isClassic
+                ? undefined
+                : {
+                      title: "Role from business unit",
+                      headers: { who: "Gets it from", what: "From business unit" },
+                      options: (_, role) => index.copiesOf(role.id).map((copy) => ({ id: copy.businessUnitId, name: copy.businessUnitName })).sort((left, right) => left.name.localeCompare(right.name)),
+                      nameOf: (id) => businessUnits.get(id) ?? "",
+                  },
+        [isClassic, index, businessUnits],
+    );
 
     // What was asked about the old connection has no answer any more. A result still counts while it is on screen.
     useEffect(() => {
         if (!connectionChanged) return;
         setPending(undefined);
+        setDraft(NONE);
         setResult((current) => (current?.isOpen ? current : undefined));
     }, [connectionChanged]);
-
-    const hiddenCount = useMemo(() => {
-        const shownIds = new Set([...shownRoles, ...shownTargets].map((row) => row.id));
-        return [...checkedRoles, ...checkedTargets].filter((row) => !shownIds.has(row.id)).length;
-    }, [shownRoles, shownTargets, checkedRoles, checkedTargets]);
-
-    // Keeps the keyboard out of the page while something runs, not only the mouse.
-    useLayoutEffect(() => {
-        if (main.current) main.current.inert = Boolean(busy);
-    }, [busy]);
 
     /** Runs one job of the session machine. What the job read may only be used after job.verify. */
     const run = async (kind: JobKind, label: string, title: string, work: (job: Job, progress: (text: string) => void) => Promise<void>) => {
         const job = session.start(kind);
-        if (!job) return connectionChanged ? setError(CHANGED) : undefined;
+        if (!job) return connectionChanged ? say(CHANGED, "warning") : undefined;
         setBusy(label);
         setBusyIn(kind === "load" ? undefined : loaded?.connection.name);
-        setError("");
+        say("");
         let done = false;
         try {
             await job.until(
@@ -150,7 +142,7 @@ export default function App() {
             );
             done = true;
         } catch (cause) {
-            if (!(cause instanceof Cancelled)) setError(`${title}: ${message(cause)}`);
+            if (!(cause instanceof Cancelled)) say(`${title}: ${message(cause)}`);
         } finally {
             job.end(done);
             setBusy("");
@@ -160,15 +152,16 @@ export default function App() {
 
     const load = () =>
         run("load", "Loading teams, users and security roles...", "Load failed", async (job, progress) => {
-            actionButton.current = loadButton.current;
             const connection = await job.connect();
-            const loaded = await loadRoleData(progress);
+            const next = await loadRoleData(progress);
             await job.verify();
-            setLoaded({ ...loaded, connection });
-            setCheckedRoleIds(NONE);
-            setCheckedTargetIds(NONE);
-            setBackup("");
-            setNotice("");
+            // Changes that were not applied yet stay after a refresh.
+            const isSame = data && data.connection.id === connection.id && data.connection.url === connection.url;
+            const there = new Set([...next.teams, ...next.users].map((target) => target.id).concat(next.roles.map((role) => role.rootRoleId)));
+            setDraft(isSame ? rebase(saved, draft, toRows(next.held, indexRoles(next.roles)), (id) => there.has(id)) : NONE);
+            setLoaded({ ...next, connection });
+            setSentFrom(new Map());
+            if (!isSame) setOpening(undefined);
         });
 
     const received = (sent?: TakeOver) => {
@@ -184,64 +177,57 @@ export default function App() {
         void window.toolboxAPI.invocation?.getLaunchContext().then((context) => latestReceived.current(parseTakeOver(context)), () => undefined);
     }, []);
 
-    const offer = useMemo(() => {
-        if (!takeOver || !data || busy || pending || result?.isOpen) return undefined;
-        const owner = (takeOver.type === "user" ? data.users : data.teams).find((target) => target.id === takeOver.id);
-        return { ...takeOver, ...rowsFor(takeOver.roleIds, data.roles, isClassic), from: owner?.name ?? `a ${takeOver.type} that is not in the list`, isSameEnvironment: takeOver.url === data.connection.url };
-    }, [takeOver, data, isClassic, busy, pending, result]);
-    const isRefused = offer && (!offer.isSameEnvironment || offer.rows.length === 0);
-    const hasChecked = checkedRoleIds.size + checkedTargetIds.size > 0;
-
-    /** Only checks the roles. Who gets them, and whether they are added at all, stays with the user. */
-    const accept = ({ type, rows, missing, from }: NonNullable<typeof offer>) => {
-        setTakeOver(undefined);
-        setCheckedRoleIds(new Set(rows.map((role) => role.id)));
-        setCheckedTargetIds(NONE);
-        setRoleFilter("");
-        setTargetFilter("");
-        setType(type);
-        setBackup("");
-        setError("");
-        const [is, them] = rows.length === 1 ? ["is", "it"] : ["are", "them"];
-        setNotice(`${countOf(rows.length, "role")} of ${from} ${is} checked. Nothing was changed. Now check the ${type}s that should get ${them}, and click "Add roles to ${type}s".${missing ? ` ${notFound(missing)}` : ""}`);
-    };
-
+    /** Only picks the roles. Who gets them stays with the user. */
     useEffect(() => {
-        if (!offer) return;
-        if (!isRefused) return hasChecked ? undefined : accept(offer);
+        if (!takeOver || !data || busy || pending || result?.isOpen) return;
         setTakeOver(undefined);
-        setError(offer.isSameEnvironment ? `No roles taken over: none of the roles of ${offer.from} was found here.` : `No roles taken over: they are from ${offer.url}, and this tool is connected to ${data?.connection.name}.`);
-    }, [offer]);
+        const owner = targets.get(takeOver.id);
+        const from = owner?.name ?? `a ${takeOver.type} that is not in the list`;
+        if (takeOver.url !== data.connection.url) return say(`No roles taken over: they are from ${takeOver.url}, and this tool is connected to ${data.connection.name}.`);
+        const { rows, missing } = rowsFor(takeOver.roleIds, data.roles, isClassic);
+        if (!rows.length) return say(`No roles taken over: none of the roles of ${from} was found here.`);
+        const units = new Map<string, string[]>();
+        // What the other one has from its own business unit, the next one gets from its own too.
+        for (const role of rows) if (role.businessUnitId !== owner?.businessUnitId) units.set(role.rootRoleId, [...(units.get(role.rootRoleId) ?? []), role.businessUnitId]);
+        setSentFrom(units);
+        const ids = [...new Set(rows.map((role) => role.rootRoleId))];
+        setOpening((current) => ({ side: "what", ids, tab: `${takeOver.type}s`, key: `${Number(current?.key ?? 0) + 1}` }));
+        const [is, them] = ids.length === 1 ? ["is", "it"] : ["are", "them"];
+        say(`${plural(ids.length, "role")} of ${from} ${is} picked. Nothing was changed. Now tick who should get ${them}.${missing ? ` ${notFound(missing)}` : ""}`, "info");
+    }, [takeOver, data, busy, pending, result]);
 
-    /** Reads what the checked rows hold right now, then shows every change for confirmation. */
-    const ask = (action: ChangeAction, button: HTMLButtonElement) => {
-        if (!data) return setError("Click Load / Refresh first.");
-        actionButton.current = button;
-        setBackup("");
-        setNotice("");
-        if (checkedTargets.length === 0 || checkedRoles.length === 0) return setError(`Check at least one ${type} and one role.`);
+    /** Reads what the changed teams and users hold right now, then shows every change. */
+    const review = () => {
+        if (!data) return;
         void run("read", "Reading current roles...", "Could not prepare the change", async (job, progress) => {
             await job.verify();
-            const onProgress = (done: number) => progress(`Reading current roles... ${done.toLocaleString()} of ${checkedTargets.length.toLocaleString()} ${type}s`);
-            const held = await loadHeldRoles(type, checkedTargets.map((target) => target.id), onProgress);
-            await job.verify();
-            const { businessUnitMode, connection, roles: allRoles } = data;
-            const plan = planChanges({ action, allBusinessUnits, targets: checkedTargets, checkedRoles, allRoles, held, businessUnitMode });
-            if (plan.operations.length === 0) {
-                const others = action === "remove" ? otherCopies(checkedTargets, checkedRoles, allRoles, held) : [];
-                return setError(nothingToChange(plan, action, type, others), others.length > 0 ? "warning" : "info");
+            const changed = [...draft.keys()].map((id) => targets.get(id)!);
+            const held: HeldRoles = new Map();
+            for (const type of ["team", "user"] as const) {
+                const ids = changed.filter((target) => target.type === type).map((target) => target.id);
+                const onProgress = (done: number) => progress(`Reading current roles... ${done.toLocaleString()} of ${plural(ids.length, type)}`);
+                if (ids.length) for (const [id, roles] of await loadHeldRoles(type, ids, onProgress)) held.set(id, roles);
             }
-            setPending({ action, plan, held, connection, confirmation: confirmation({ action, businessUnitMode, allBusinessUnits, checkedRoles, hiddenCount, plan }) });
+            await job.verify();
+            const now = { ...data, held: new Map([...data.held, ...held]) };
+            const rows = toRows(now.held, index);
+            const wanted = rebase(saved, draft, rows);
+            setLoaded(now);
+            setDraft(wanted);
+            const plan = planChanges({ saved: rows, draft: wanted, targets: changed, held, index, mode: data.businessUnitMode });
+            if (!plan.operations.length) return say(["Nothing to change.", ...(wanted.size ? leftOut(plan) : ["Somebody else has made these changes already."])].join(" "), "info");
+            const who = [...teams, ...users].filter((item) => wanted.has(item.id));
+            setPending({ connection: data.connection, plan, held, question: question({ plan, who, saved: rows, nameOf: (id) => index.copiesOf(id)[0].name, mode: data.businessUnitMode }) });
         });
     };
 
-    const apply = ({ action, connection, plan: { operations } }: Pending) => {
+    const apply = ({ connection, plan: { operations } }: Pending) => {
         setPending(undefined);
         setResult(undefined);
-        void run("write", action === "add" ? "Adding roles" : "Removing roles", "Operation failed", async (job) => {
+        void run("write", "Applying", "Operation failed", async (job) => {
             const controller = new AbortController();
             cancel.current = controller;
-            const start = { completed: 0, total: operations.length, startedAt: Date.now() };
+            const start = { completed: 0, total: operations.length, startedAt: Date.now(), items: operations.map(({ target, role }) => `${target.name}, ${role.name}`) };
             setProgress(start);
             const log = await applyOperations(operations, {
                 checkBeforeWrite: job.verify,
@@ -249,244 +235,158 @@ export default function App() {
                 onProgress: (completed) => setProgress((current) => ({ ...start, completed, stopping: current?.stopping })),
                 signal: controller.signal,
             });
-            setResult({ summary: summarize(log, action, operations.length), connection, when: new Date().toLocaleString(), isOpen: true });
+            // What failed or was not attempted stays as a change to review.
+            const held = withWritten(data!.held, log.results.filter((one) => !one.error).map((one) => one.operation));
+            setLoaded({ ...data!, held });
+            setDraft(job.isValid() ? rebase(saved, draft, toRows(held, index)) : NONE);
+            const summary = summarize(log, operations.length);
+            // One line is enough when everything went well.
+            setResult({ summary, connection, when: new Date().toLocaleString(), isOpen: summary.tone !== "done" });
+            focusSentence();
         });
     };
 
-    /** Back to where the user was, once a dialog or the busy screen has let go of the focus. */
-    const refocus = () => setTimeout(() => actionButton.current?.focus());
-
-    const closeDialog = () => {
-        setPending(undefined);
-        setResult((current) => current && { ...current, isOpen: false });
-        refocus();
-    };
-
     /**
-     * The roles the checked rows hold right now, as read for this confirmation. Not a job, because it
+     * The roles the changed teams and users hold right now, as read for this question. Not a job, because it
      * needs no connection: a switch must not make a saved file look like a failure.
      */
     const saveBackup = async ({ held, connection }: Pending) => {
-        setBusy("Saving...");
-        setBusyIn(connection.name);
-        setError("");
+        const rows = [...held].map(([id, roleIds]) => {
+            const { type, name } = targets.get(id) as Target;
+            return { type, id, name, roles: [...roleIds].map((roleId) => ({ id: roleId, name: index.byId.get(roleId)?.name, businessUnit: index.byId.get(roleId)?.businessUnitName })) };
+        });
         try {
-            const roleById = new Map(data?.roles.map((role) => [role.id, role]));
-            const rows = checkedTargets.map((target) => ({
-                type: target.type,
-                id: target.id,
-                name: target.name,
-                roles: [...(held.get(target.id) ?? [])].map((id) => ({ id, name: roleById.get(id)?.name, businessUnit: roleById.get(id)?.businessUnitName })),
-            }));
-            const path = await window.toolboxAPI.fileSystem.saveFile(`${connection.name} ${type} roles.json`.replace(/[\\/:*?"<>|]/g, "_"), JSON.stringify({ environment: connection.name, url: connection.url, savedAt: new Date().toISOString(), rows }, null, 2));
-            setBackup(path ? `Saved to ${path}` : "");
+            const path = await window.toolboxAPI.fileSystem.saveFile(`${connection.name} roles.json`.replace(/[\\/:*?"<>|]/g, "_"), JSON.stringify({ environment: connection.name, url: connection.url, savedAt: new Date().toISOString(), rows }, null, 2));
+            if (path) say(`Saved to ${path}`, "done");
         } catch (cause) {
-            setError(`Could not save the current roles: ${message(cause)}`);
-        } finally {
-            setBusy("");
+            say(`Could not save the current roles: ${message(cause)}`);
         }
     };
 
-    const inspect = () => {
-        if (checkedTargets.length !== 1) return setError(`Check exactly one ${type} to inspect.`);
-        setError("");
-        openInInspector(checkedTargets[0]).then((sent) => latestReceived.current(sent)).catch((cause) => setError(message(cause)));
+    const inspect = (id: string) => {
+        say("");
+        openInInspector(targets.get(id)!).then((sent) => latestReceived.current(sent)).catch((cause) => say(message(cause)));
+    };
+    const close = () => {
+        setPending(undefined);
+        say("");
     };
 
-    const idle = Boolean(data) && !busy;
-    const isReady = idle && checkedRoles.length > 0 && checkedTargets.length > 0;
-    const notLoaded = connectionChanged ? changedTo(connection) : "Click Load / Refresh to read the roles.";
-    const headline = !data
-        ? "Nothing loaded"
-        : checkedRoles.length + checkedTargets.length === 0
-          ? `Check roles on the left and ${type}s on the right`
-          : `${countOf(checkedRoles.length, "role")} and ${countOf(checkedTargets.length, type)} checked`;
-    const detail = !data ? "Adds and removes security roles on teams and users." : `${hiddenCount > 0 ? `${hiddenText(hiddenCount)} ` : ""}Nothing changes until you confirm.`;
-
     return (
-        <FluentProvider theme={themes[theme]} className="host addon">
-            <main ref={main}>
-                <div className="toolbar">
-                    <button type="button" className="btn primary" ref={loadButton} disabled={Boolean(busy)} onClick={() => void load()}>
-                        Load / Refresh
-                    </button>
-                    <label className="check" title="Hides the teams that Copilot Studio agents create for themselves.">
-                        <input type="checkbox" checked={ignoreAgentTeams} onChange={(event) => setIgnoreAgentTeams(event.target.checked)} />
-                        Ignore agent teams
-                    </label>
-                    {data && (
-                        <span className="muted" title="Read from the environment. With classic business units every role is shown once, not once per business unit.">
+        <div className="mirror">
+            <Header title="Role Assigner" connection={connection} isEmpty={!data} onLoad={() => void load()}>
+                {data && (
+                    <>
+                        <span className="muted" title={isClassic ? "A team or user can only have roles from its own business unit." : "A team or user can have the same role from several business units. The business unit decides whose data it opens."}>
                             Business units: {MODE_LABEL[data.businessUnitMode]}
                         </span>
+                        <label className="check" title="Hides the teams that Copilot Studio agents create for themselves.">
+                            <input type="checkbox" checked={ignoreAgentTeams} onChange={(event) => setIgnoreAgentTeams(event.target.checked)} />
+                            Ignore agent teams
+                        </label>
+                    </>
+                )}
+            </Header>
+            <main>
+                <Mirror
+                    key={data ? data.connection.id : ""}
+                    what={{ label: "Roles", one: "role", items: roles }}
+                    tabs={tabs}
+                    saved={saved}
+                    draft={draft}
+                    onDraft={(next) => {
+                        setDraft(next);
+                        say("");
+                    }}
+                    rules={rules}
+                    words={assignerWords}
+                    parts={parts}
+                    copyLabel="Same roles as…"
+                    actions={(side, picked) =>
+                        side === "who" &&
+                        picked.length === 1 && (
+                            <button type="button" className="btn" title={`Opens the Role Inspector for ${tally(picked)}.`} onClick={() => inspect(picked[0].id)}>
+                                Inspect
+                            </button>
+                        )
+                    }
+                    opening={opening}
+                    onReview={review}
+                    blank={
+                        !data && (
+                            <>
+                                <h2>{connectionChanged ? "The connection changed" : "Nothing loaded yet"}</h2>
+                                <p role={connectionChanged ? "alert" : undefined}>{connectionChanged ? changedTo(connection) : "Click Load / Refresh to read the teams, users and security roles. Loading changes nothing."}</p>
+                            </>
+                        )
+                    }
+                >
+                    {problem && !pending && (
+                        <Message tone={problem.tone} key={problem.key}>
+                            {problem.text}
+                        </Message>
                     )}
-                    <Environment connection={connection} />
-                </div>
-
-                {problem && (
-                    <Message tone={problem.tone} key={problem.key}>
-                        {problem.text}
-                    </Message>
-                )}
-                {result && !result.isOpen && (
-                    <ResultLine
-                        result={result}
-                        onShow={(button) => {
-                            actionButton.current = button;
-                            setResult({ ...result, isOpen: true });
-                        }}
-                    />
-                )}
-
-                {/* The empty lists say it on screen. */}
-                {connectionChanged && (
-                    <p className="sr-only" role="alert">
-                        {notLoaded}
-                    </p>
-                )}
-                {/* A switch closes the confirmation, and with it the place where this is shown otherwise. */}
-                {backup && !pending && <Message tone="done">{backup}</Message>}
-                {notice && data && <Message tone="info">{notice}</Message>}
-                {data?.businessUnitMode === "modernized" && <p className="message hint">The same role is listed once per business unit. The business unit decides whose data it opens.</p>}
-
-                <div className="columns">
-                    <section>
-                        <div className="strip">
-                            <h2 className="section">
-                                Security roles <Count shown={shownRoles.length} total={roles.length} />
-                            </h2>
-                            <ListHelpers onSelectAll={() => setCheckedRoleIds(toggled(checkedRoleIds, shownRoles.map((role) => role.id), true))} onClear={() => setCheckedRoleIds(NONE)} />
-                        </div>
-                        <div className="search">
-                            <input className="field" type="search" placeholder="Search..." aria-label="Search roles" value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)} />
-                        </div>
-                        <SelectionList key={String(isClassic)} label="Security roles" items={shownRoles} columns={isClassic ? CLASSIC_ROLE_COLUMNS : ROLE_COLUMNS} checkedIds={checkedRoleIds} onToggle={(ids, checked) => setCheckedRoleIds(toggled(checkedRoleIds, ids, checked))} empty={data ? "No role matches the search." : notLoaded} />
-                    </section>
-
-                    <section>
-                        <div className="strip">
-                            <TabList selectedValue={type} disabled={Boolean(busy)} onTabSelect={(_, tab) => setType(tab.value as TargetType)}>
-                                {(["team", "user"] as const).map((value) => (
-                                    <Tab key={value} value={value}>
-                                        {value === "team" ? "Teams" : "Users"} {value === type && <Count shown={shownTargets.length} total={targets.length} />}
-                                    </Tab>
-                                ))}
-                            </TabList>
-                            <ListHelpers onSelectAll={() => setCheckedTargetIds(toggled(checkedTargetIds, shownTargets.map((target) => target.id), true))} onClear={() => setCheckedTargetIds(NONE)}>
-                                <button type="button" className="btn link" disabled={!idle} title={`Opens the Role Inspector for the checked ${type}.`} onClick={inspect}>
-                                    Inspect
-                                </button>
-                            </ListHelpers>
-                        </div>
-                        <div className="search">
-                            <input className="field" type="search" placeholder="Search..." aria-label={`Search ${type}s`} value={targetFilter} onChange={(event) => setTargetFilter(event.target.value)} />
-                        </div>
-                        <SelectionList label={type === "team" ? "Teams" : "Users"} items={shownTargets} columns={TARGET_COLUMNS[type]} checkedIds={checkedTargetIds} onToggle={(ids, checked) => setCheckedTargetIds(toggled(checkedTargetIds, ids, checked))} empty={data ? `No ${type} matches the search or filter.` : notLoaded} />
-                    </section>
-                </div>
-
-                <ActionBar headline={headline} detail={detail} connection={connection}>
-                    <label className="check" title={isClassic ? "Always on with classic business units, where a row stands for the role in every business unit." : "Only for removing. The confirmation lists the copies it finds."}>
-                        <input type="checkbox" checked={isClassic || allBusinessUnits} disabled={isClassic} onChange={(event) => setAllBusinessUnits(event.target.checked)} />
-                        {isClassic ? "Copies are always removed (classic business units)" : "Also remove copies from other business units"}
-                    </label>
-                    <BarButton isReady={isReady} onClick={(event) => ask("remove", event.currentTarget)}>
-                        <Minus />
-                        Remove roles from {type}s
-                    </BarButton>
-                    <BarButton isReady={isReady} onClick={(event) => ask("add", event.currentTarget)}>
-                        <Plus />
-                        Add roles to {type}s
-                    </BarButton>
-                </ActionBar>
+                    {result && !result.isOpen && !problem && <ResultLine result={result} onShow={() => setResult({ ...result, isOpen: true })} />}
+                </Mirror>
             </main>
 
-            {busy && progress && (
+            {busy && (
                 <Busy
                     label={busy}
                     environment={busyIn ?? connection?.name}
                     note={waitingText}
-                    progress={{ ...progress, left: progress.completed > 0 && progress.completed < progress.total ? timeLeft(progress) : undefined }}
-                    action={{
-                        label: progress.stopping ? "Stopping..." : "Stop after this change",
-                        isWaiting: progress.stopping,
-                        onClick: () => {
-                            cancel.current?.abort();
-                            setProgress({ ...progress, stopping: true });
-                        },
+                    progress={progress && { ...progress, item: progress.items[progress.completed], left: progress.completed > 0 && progress.completed < progress.total ? timeLeft(progress) : undefined }}
+                    action={
+                        progress
+                            ? {
+                                  label: progress.stopping ? "Stopping..." : "Stop after this change",
+                                  isWaiting: progress.stopping,
+                                  onClick: () => {
+                                      cancel.current?.abort();
+                                      setProgress({ ...progress, stopping: true });
+                                  },
+                              }
+                            : session.canCancel
+                              ? { label: "Cancel", onClick: session.cancel }
+                              : undefined
+                    }
+                />
+            )}
+
+            {pending && !connectionChanged && (
+                <DialogFrame
+                    title={pending.question.title}
+                    text={pending.question.text}
+                    connection={pending.connection}
+                    label="All changes"
+                    status={problem?.text}
+                    onClose={close}
+                    buttons={
+                        <>
+                            <button type="button" className="btn start" onClick={() => void saveBackup(pending)}>
+                                Save current roles
+                            </button>
+                            <button type="button" className="btn" onClick={close}>
+                                Back
+                            </button>
+                            <ApplyButton connection={pending.connection} onClick={() => apply(pending)} />
+                        </>
+                    }
+                >
+                    <Notes warnings={pending.question.warnings} notes={pending.question.notes} />
+                    <Review list={pending.question.changes} />
+                </DialogFrame>
+            )}
+
+            {result?.isOpen && (
+                <ResultDialog
+                    result={result}
+                    onClose={() => {
+                        setResult({ ...result, isOpen: false });
+                        focusSentence();
                     }}
                 />
             )}
-            {busy && !progress && (
-                <Busy
-                    label={busy}
-                    environment={busyIn ?? connection?.name}
-                    action={
-                        session.canCancel
-                            ? {
-                                  label: "Cancel",
-                                  onClick: () => {
-                                      session.cancel();
-                                      refocus();
-                                  },
-                              }
-                            : undefined
-                    }
-                />
-            )}
-
-            {/* Mounted only while needed, so a closing dialog never shows up empty. */}
-            {pending && !connectionChanged && (
-                <DialogFrame
-                    title={pending.confirmation.title}
-                    connection={pending.connection}
-                    label="What will change"
-                    status={error || backup}
-                    onClose={closeDialog}
-                    buttons={
-                        <>
-                            <button type="button" className="btn" disabled={Boolean(busy)} onClick={() => void saveBackup(pending)}>
-                                Save current roles
-                            </button>
-                            <button type="button" className="btn push" ref={focusFirst} onClick={closeDialog}>
-                                Cancel
-                            </button>
-                            <ConfirmButton change={pending.action === "add" ? "gain" : "loss"} disabled={Boolean(busy)} onClick={() => apply(pending)}>
-                                {pending.action === "add" ? "Add roles" : "Remove roles"}
-                            </ConfirmButton>
-                        </>
-                    }
-                >
-                    <Notes warnings={pending.confirmation.warnings} notes={pending.confirmation.notes} />
-                    <strong>Changes:</strong>
-                    <Lines lines={pending.confirmation.changes} />
-                </DialogFrame>
-            )}
-
-            {/* Rows checked earlier count too, even if the search hides them, so they are never mixed with these. */}
-            {offer && data && !isRefused && hasChecked && (
-                <DialogFrame
-                    title={`Replace what is checked now with ${countOf(offer.rows.length, "role")} of ${offer.from}?`}
-                    connection={data.connection}
-                    label="Roles to take over"
-                    onClose={() => setTakeOver(undefined)}
-                    buttons={
-                        <>
-                            <button type="button" className="btn push" ref={focusFirst} onClick={() => setTakeOver(undefined)}>
-                                Cancel
-                            </button>
-                            <button type="button" className="btn primary" onClick={() => accept(offer)}>
-                                Replace
-                            </button>
-                        </>
-                    }
-                >
-                    <Notes warnings={[]} notes={["All rows that are checked now, also hidden ones, are unchecked.", ...(offer.missing > 0 ? [notFound(offer.missing)] : [])]} />
-                    <strong>Roles:</strong>
-                    <Lines lines={offer.rows.map((role) => (isClassic ? role.name : `${role.name} (${role.businessUnitName})`))} />
-                </DialogFrame>
-            )}
-
-            {result?.isOpen && <ResultDialog result={result} onClose={closeDialog} />}
-        </FluentProvider>
+        </div>
     );
 }

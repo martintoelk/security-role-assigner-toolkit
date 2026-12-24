@@ -1,4 +1,4 @@
-import type { Operation } from "../domain/plan";
+import type { Operation } from "../domain/assignments";
 import type { BusinessUnitMode, HeldRoles, RoleData, SecurityRole, Target, TargetType } from "../domain/types";
 import { flag, formatted, id, isRefusal, message, queryAll, text, withDoubt, type Row } from "./query";
 
@@ -32,17 +32,20 @@ export async function loadBusinessUnitMode(): Promise<BusinessUnitMode> {
 }
 
 export async function loadRoleData(onProgress?: (text: string) => void): Promise<RoleData> {
-    const counts = { teams: 0, users: 0, roles: 0 };
+    const counts = { teams: 0, users: 0, roles: 0, assignments: 0 };
     const progress = (name: keyof typeof counts) => (count: number) => {
         counts[name] = count;
-        onProgress?.(`Loading... ${counts.teams.toLocaleString()} teams, ${counts.users.toLocaleString()} users, ${counts.roles.toLocaleString()} roles so far`);
+        onProgress?.(`Loading... ${counts.teams.toLocaleString()} teams, ${counts.users.toLocaleString()} users, ${counts.roles.toLocaleString()} roles, ${counts.assignments.toLocaleString()} assignments so far`);
     };
-    const [teams, users, roles, businessUnitMode] = await Promise.all([
+    const [teams, users, roles, businessUnitMode, held, members] = await Promise.all([
         // Type 1 is an access team, which can't hold security roles.
         queryAll("teams?$select=name,_businessunitid_value,teamtype,description&$filter=teamtype ne 1", progress("teams")),
         queryAll("systemusers?$select=fullname,_businessunitid_value,isdisabled", progress("users")),
         queryAll("roles?$select=name,_businessunitid_value,_parentrootroleid_value", progress("roles")),
         loadBusinessUnitMode(),
+        loadAssignments(progress("assignments")),
+        // Only for the head count, so it must not block the tool.
+        loadMembers().catch(() => undefined),
     ]);
     return {
         teams: teams
@@ -57,12 +60,42 @@ export async function loadRoleData(onProgress?: (text: string) => void): Promise
         users: users.map((row): Target => ({ ...listed(row, "systemuserid", "fullname"), type: "user", teamType: "", isAgentTeam: false, isDisabled: flag(row, "isdisabled") })).sort(byName),
         roles: roles.map((row): SecurityRole => ({ ...listed(row, "roleid", "name"), rootRoleId: id(row, "_parentrootroleid_value") || id(row, "roleid") })).sort(byName),
         businessUnitMode,
+        held,
+        members,
     };
+}
+
+const HOLDERS = { team: ["teamrolescollection", "teamid", "teamroleid"], user: ["systemuserrolescollection", "systemuserid", "systemuserroleid"] } as const;
+
+/** Every role that a team or user holds directly. */
+async function loadAssignments(onProgress: (count: number) => void): Promise<HeldRoles> {
+    const held: HeldRoles = new Map();
+    const counts = { team: 0, user: 0 };
+    const load = async (type: TargetType) => {
+        const [set, column, key] = HOLDERS[type];
+        const rows = await queryAll(`${set}?$select=${column},roleid&$orderby=${key}`, (count) => {
+            counts[type] = count;
+            onProgress(counts.team + counts.user);
+        });
+        for (const row of rows) {
+            const roles = held.get(id(row, column));
+            if (roles) roles.add(id(row, "roleid"));
+            else held.set(id(row, column), new Set([id(row, "roleid")]));
+        }
+    };
+    await Promise.all([load("team"), load("user")]);
+    return held;
+}
+
+async function loadMembers(): Promise<Map<string, number>> {
+    const members = new Map<string, number>();
+    for (const row of await queryAll("teammemberships?$select=teamid&$orderby=teammembershipid")) members.set(id(row, "teamid"), (members.get(id(row, "teamid")) ?? 0) + 1);
+    return members;
 }
 
 /** Reads the roles each target holds directly, right before a change is planned. onProgress can throw to stop it. */
 export async function loadHeldRoles(type: TargetType, targetIds: string[], onProgress?: (done: number) => void): Promise<HeldRoles> {
-    const [set, column] = type === "team" ? ["teamrolescollection", "teamid"] : ["systemuserrolescollection", "systemuserid"];
+    const [set, column] = HOLDERS[type];
     const held: HeldRoles = new Map(targetIds.map((targetId) => [targetId, new Set()]));
     const batches: string[][] = [];
     for (let start = 0; start < targetIds.length; start += TARGETS_PER_REQUEST) batches.push(targetIds.slice(start, start + TARGETS_PER_REQUEST));
@@ -111,6 +144,12 @@ export async function applyOperations(operations: Operation[], { checkBeforeWrit
             return { results, stopped: message(cause) };
         }
         const { action, target, role } = operation;
+        // Another business unit for the same role is given first. If that went wrong, the old one stays, or the role would be gone.
+        if (action === "remove" && results.some((other) => other.error && other.operation.action === "add" && other.operation.target.id === target.id && other.operation.role.rootRoleId === role.rootRoleId)) {
+            results.push({ operation, error: "Not taken away, because the same role from the other business unit could not be given." });
+            onProgress?.(results.length);
+            continue;
+        }
         const stopped = `Stopped, because the connection was switched. Please check ${target.name} and the role ${role.name} in both environments.`;
         const failure = await write(operation).then(() => undefined, (cause) => ({ cause }));
         // The host picks the connection when it handles a request, so a switch at that very moment can

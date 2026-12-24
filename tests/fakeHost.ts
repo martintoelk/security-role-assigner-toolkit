@@ -8,7 +8,7 @@ export const businessUnit = (n: number, name: string) => ({ _businessunitid_valu
 
 /** In-memory stand-in for the ToolBox host. Answers only the entity sets this tool reads and throws on anything else. */
 export class FakeHost {
-    sets: Record<string, Row[]> = { teams: [], systemusers: [], roles: [], teamrolescollection: [], systemuserrolescollection: [], organizations: [{ orgdborgsettings: "<OrgSettings />" }] };
+    sets: Record<string, Row[]> = { teams: [], systemusers: [], roles: [], teamrolescollection: [], systemuserrolescollection: [], teammemberships: [], organizations: [{ orgdborgsettings: "<OrgSettings />" }] };
     pageSize = 5000;
     requests: string[] = [];
     /** Entity sets that can't be read. */
