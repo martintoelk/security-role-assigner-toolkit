@@ -43,7 +43,7 @@ const askToAssign = async () => {
     await click("First team of a");
     await click("Second team of a");
     await click("Salesperson");
-    await click("Add roles to team(s)");
+    await click("Add roles to teams");
 };
 
 beforeEach(async () => {
@@ -156,7 +156,7 @@ it("can load again after a switch although the host never answers", async () => 
     await press("[role=dialog] button", "Cancel");
     const { queryData } = window.dataverseAPI;
     replace("queryData", () => () => new Promise(() => {}));
-    await click("Add roles to team(s)");
+    await click("Add roles to teams");
     expect(loadButton().disabled).toBe(true);
     await act(async () => switchTo("b"));
     await settle();
@@ -194,7 +194,7 @@ it("notices that the connection was switched away and back while it read the cur
         await act(async () => (switchTo("b"), switchTo("a")));
         return real(path);
     });
-    await click("Add roles to team(s)");
+    await click("Add roles to teams");
     expect(document.querySelector("[role=dialog]")).toBeNull();
     expect(alertText()).toMatch(CHANGED);
 });
@@ -203,7 +203,7 @@ it("asks for no confirmation if the connection changed without an event, before 
     await ask();
     active = "b";
     environments.b.requests = [];
-    await click("Add roles to team(s)");
+    await click("Add roles to teams");
     expect(environments.b.requests).toEqual([]);
     expect(document.querySelector("[role=dialog]")).toBeNull();
     expect(alertText()).toMatch(CHANGED);
@@ -215,7 +215,7 @@ it("asks for no confirmation if the connection changed without an event, before 
         active = "b";
         return answer;
     });
-    await click("Add roles to team(s)");
+    await click("Add roles to teams");
     expect(document.querySelector("[role=dialog]")).toBeNull();
     expect(alertText()).toMatch(CHANGED);
 });
@@ -225,7 +225,7 @@ it("lets the user cancel a load or read that gets no answer, and ignores what co
     const { queryData } = window.dataverseAPI;
     const late: (() => void)[] = [];
     replace("queryData", (real) => (path) => new Promise((resolve) => late.push(() => resolve(real(path)))));
-    for (const start of ["Add roles to team(s)", "Load / Refresh"]) {
+    for (const start of ["Add roles to teams", "Load / Refresh"]) {
         await click(start);
         expect(loadButton().disabled).toBe(true);
         await click("Cancel");
@@ -237,7 +237,7 @@ it("lets the user cancel a load or read that gets no answer, and ignores what co
         expect(document.querySelector("[role=status]")).toBeNull();
     }
     Object.assign(window.dataverseAPI, { queryData });
-    await click("Add roles to team(s)");
+    await click("Add roles to teams");
     expect(document.querySelector("[role=dialog]")).not.toBeNull();
 });
 
@@ -287,7 +287,7 @@ const environment = () => document.querySelector(".environment")!.textContent;
 
 it("shows the environment before anything is loaded, and marks production", async () => {
     expect(environment()).toBe("Environment: Env a");
-    expect(button("Add roles to team(s)")!.disabled).toBe(true);
+    expect(button("Add roles to teams")!.disabled).toBe(true);
     const { connections } = window.toolboxAPI;
     const real = connections.getActiveConnection;
     connections.getActiveConnection = async () => ({ ...(await real())!, environment: "Production" });
@@ -302,7 +302,7 @@ it("clears rows and checks after a switch, and says how to go on", async () => {
     await settle();
     expect(document.querySelectorAll("[role=option]")).toHaveLength(0);
     expect(page()).toContain("The connection changed to Env b. Click Load / Refresh.");
-    expect(button("Add roles to team(s)")!.disabled).toBe(true);
+    expect(button("Add roles to teams")!.disabled).toBe(true);
     // The ids are the same in both environments, so a check that stayed would show.
     await click("Load / Refresh");
     expect(document.querySelectorAll("[role=option]")).toHaveLength(3);
@@ -311,7 +311,7 @@ it("clears rows and checks after a switch, and says how to go on", async () => {
 
 it("explains what is missing instead of switching the buttons off", async () => {
     await click("Load / Refresh");
-    await click("Add roles to team(s)");
+    await click("Add roles to teams");
     expect(alertText()).toBe("Check at least one team and one role.");
 });
 
@@ -335,16 +335,16 @@ it("keeps the last result to look at and copy, until the next switch", async () 
     expect(button("Last result")).toBeUndefined();
 });
 
-it("says next to the buttons how many checked rows the search hides", async () => {
+it("says in the action bar how many checked rows the search hides", async () => {
     await ask();
-    expect(document.querySelector(".hidden-rows")).toBeNull();
+    expect(page()).not.toContain("hidden by the search");
     const search = document.querySelector<HTMLInputElement>('input[aria-label="Search teams"]')!;
     await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "second");
         search.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(document.querySelector(".hidden-rows")!.textContent).toBe("1 checked row is hidden by the search.");
-    await click("Add roles to team(s)");
+    expect(document.querySelector("footer")!.textContent).toContain("1 checked row is hidden by the search.");
+    await click("Add roles to teams");
     expect(document.querySelector("[role=dialog]")!.textContent).toContain("1 checked row is hidden by the search. It is included.");
 });
 
@@ -363,10 +363,10 @@ it("loads and checks the roles that the Role Inspector opened it with, and chang
     await openWith(send([10, 77]));
     expect(checked()).toHaveLength(1);
     expect(checked()[0]).toContain("Salesperson");
-    expect(page()).toContain('1 role of First team of a is checked. Nothing was changed. Now check the teams that should get it, and click "Add roles to team(s)". 1 more role was sent, but not found here.');
+    expect(page()).toContain('1 role of First team of a is checked. Nothing was changed. Now check the teams that should get it, and click "Add roles to teams". 1 more role was sent, but not found here.');
     expect(environments.a.writes).toEqual([]);
     await click("Second team of a");
-    await click("Add roles to team(s)");
+    await click("Add roles to teams");
     await press("[role=dialog] button", "Add roles");
     expect(environments.a.writes).toHaveLength(1);
 });
@@ -375,7 +375,7 @@ it("shows the kind of record the roles are from", async () => {
     environments.a.sets.systemusers = [{ systemuserid: guid(5), fullname: "Anna", isdisabled: false, ...businessUnit(90, "Sales") }];
     await openWith(send([10], { entity: "systemuser", id: guid(5) }));
     expect(page()).toContain("1 role of Anna is checked.");
-    expect(page()).toContain("Add roles to user(s)");
+    expect(page()).toContain("Add roles to users");
 });
 
 it("takes no roles from another environment, or that it can't find", async () => {
@@ -403,7 +403,7 @@ it("asks before it replaces what is checked, also when the answer comes from Ins
         await click("Load / Refresh");
         await click("First team of a");
         await click("Salesperson");
-        await click("Inspect in Role Inspector");
+        await click("Inspect");
         await act(async () => release(send([11])));
         await settle();
         expect(document.querySelector("[role=dialog]")!.textContent).toContain("Replace what is checked now with 1 role of First team of a?");
@@ -419,9 +419,9 @@ it("lets a running change finish before it takes roles over", async () => {
     await openWith(null, new Promise((resolve) => (release = resolve)));
     await click("Load / Refresh");
     await click("First team of a");
-    await click("Inspect in Role Inspector");
+    await click("Inspect");
     await click("Salesperson");
-    await click("Add roles to team(s)");
+    await click("Add roles to teams");
     let finish = () => {};
     replace("associate", (real) => async (...args) => {
         await new Promise<void>((resolve) => (finish = resolve));
@@ -445,7 +445,7 @@ it("drops the question when the connection is switched", async () => {
     await openWith(null, new Promise((resolve) => (release = resolve)));
     await click("Load / Refresh");
     await click("First team of a");
-    await click("Inspect in Role Inspector");
+    await click("Inspect");
     await act(async () => release(send([10])));
     await settle();
     expect(document.querySelector("[role=dialog]")).not.toBeNull();

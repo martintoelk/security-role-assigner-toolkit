@@ -11,11 +11,11 @@ or user can hold roles from any business unit, and also works with classic busin
   miss, and lists every change (up to 500).
 - A progress bar with **Stop after this change**, then the result per change (up to 500 per section): failed, not
   known, done. **Copy** puts it on the clipboard. **Last result** opens it again until the next change.
-- **Select all** checks the rows shown, **Deselect all** clears the list. Search, click-to-sort columns,
+- **Select all** checks the rows shown, **Clear** unchecks the whole list, also rows that are hidden. Search, click-to-sort columns,
   Shift+click to check a range, light and dark theme.
-- **Inspect in Role Inspector** opens the checked team or user in the
+- **Inspect** opens the checked team or user in the
   [Modernized BU Security Role Inspector](https://github.com/martintoelk/user-team-role-inspector-toolkit), if installed.
-- **Roles from the Role Inspector:** its button **Give these roles to others...** checks the roles of a user or team here.
+- **Roles from the Role Inspector:** its button **Give these roles to others** checks the roles of a user or team here.
   You then check who gets them. If something is checked already, the tool asks before it replaces that. Nothing changes
   before you confirm, and roles from another environment are refused.
 
@@ -23,9 +23,9 @@ or user can hold roles from any business unit, and also works with classic busin
 
 | Button | Change in Dataverse |
 |---|---|
-| Add roles to team(s) | Links roles to teams (`teamroles_association`) |
-| Add roles to user(s) | Links roles to users (`systemuserroles_association`) |
-| Remove roles from team(s) / user(s) | Removes those links |
+| Add roles to teams | Links roles to teams (`teamroles_association`) |
+| Add roles to users | Links roles to users (`systemuserroles_association`) |
+| Remove roles from teams / users | Removes those links |
 
 Nothing else is written. It never creates, edits or deletes a role, team or user, and loading only reads.
 There is **no undo button**. **Save current roles** in the confirmation writes the present roles of the checked
@@ -51,7 +51,7 @@ assigns the exact copy you pick, from any business unit, to many teams or users 
 
 ## Good to know
 
-- **Ignore Agent Teams** is on by default. It hides teams whose description contains "power virtual agents".
+- **Ignore agent teams** is on by default. It hides teams whose description contains "power virtual agents".
 - Access teams can't hold security roles, so they are not listed.
 - Disabled users can get a role. The tool warns you before and after.
 - Rows hidden by the search stay checked. A line below the buttons and the confirmation count them.

@@ -1,0 +1,160 @@
+/* Add-on design: the one stylesheet for every add-on in Power Platform ToolBox and for the web pages.
+   All values come from tokens.css. A tool adds its own rules only for things no other tool has. */
+* { box-sizing: border-box; }
+.addon { display: flex; flex-direction: column; min-height: 0; margin: 0; background: var(--ground); color: var(--ink); font: 400 13px/18px var(--font-ui); font-variant-numeric: tabular-nums; }
+:where(.addon) :where(h1, h2, h3, p, ul) { margin: 0; padding: 0; }
+:where(.addon) :where(ul) { list-style: none; }
+.addon :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.muted { color: var(--ink-muted); }
+.addon .title { font: 600 18px/24px var(--font-ui); overflow-wrap: anywhere; }
+.addon .section { font: 600 14px/20px var(--font-ui); }
+.sr-only { position: absolute; overflow: hidden; width: 1px; height: 1px; clip-path: inset(50%); white-space: nowrap; }
+
+/* Buttons. primary: one per screen, it reads data. quiet: everything else in toolbar and panes. link: list helpers. */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-height: var(--control-height); padding: 4px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-control); background: var(--surface); color: var(--ink); font: 600 13px/18px var(--font-ui); white-space: nowrap; cursor: pointer; }
+.btn:hover { background: var(--header); }
+.btn.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.btn.primary:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
+.btn.link { padding: 4px 6px; border-color: transparent; background: none; color: var(--accent); font-weight: 400; }
+.btn.link:hover { text-decoration: underline; }
+.btn:disabled, .btn.link:disabled { border-color: var(--line); background: none; color: var(--ink-muted); cursor: default; text-decoration: none; opacity: .75; }
+.glyph { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.check { display: inline-flex; align-items: center; gap: var(--space-2); }
+.box, .addon input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; border: 1px solid var(--line-strong); border-radius: 3px; background: var(--surface); appearance: none; }
+.box.on, .addon input[type="checkbox"]:checked { border-color: var(--accent); background: var(--accent); }
+.box.on { position: relative; }
+.box.on::after, .addon input[type="checkbox"]:checked::after { content: ""; display: block; width: 8px; height: 4px; margin: 3px auto 0; border: solid var(--on-accent); border-width: 0 0 2px 2px; rotate: -45deg; }
+.field { width: 100%; min-height: var(--control-height); padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-control); background: var(--surface); color: var(--ink); font: 400 13px/18px var(--font-ui); }
+select.field { padding: 4px 6px; }
+textarea.field { display: block; resize: vertical; }
+.addon input[type="radio"] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.field::placeholder { color: var(--ink-muted); opacity: 1; }
+
+/* Toolbar: read data on the left, where you are on the right. */
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--toolbar-height); padding: 6px var(--space-3); border-bottom: 1px solid var(--line); }
+.environment { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 var(--space-2); margin-left: auto; color: var(--ink-muted); overflow-wrap: anywhere; }
+.environment strong { color: var(--ink); font-weight: 600; }
+.environment .production-mark { padding: 1px 8px; border-radius: var(--radius-control); background: var(--bar-production); color: var(--on-bar); font-size: 12px; line-height: 18px; }
+
+/* A message about the whole tool. Never a toast. */
+.message { padding: 6px var(--space-3); overflow-wrap: anywhere; }
+.message.warning { background: var(--warning-tint); color: var(--warning); }
+.message.error { background: var(--error-tint); color: var(--error); }
+.message.done { background: var(--done-tint); color: var(--done); }
+.message.hint { border-bottom: 1px solid var(--line); color: var(--ink-muted); }
+
+/* Panes stand side by side, lists on the left. */
+.columns { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
+.columns > section { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.columns > section + section { border-left: 1px solid var(--line); }
+.strip { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); min-height: 40px; padding: 0 var(--space-3); }
+.strip .push { flex: none; margin-left: auto; }
+/* A name gives way to its buttons. Only a strip with tabs may take a second line. */
+.strip:not(:has(.tabs, [role="tablist"])) { flex-wrap: nowrap; }
+.strip .section { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+.strip :is(button, .count) { flex: none; }
+.tabs { display: flex; gap: var(--space-4); }
+.tab { padding: 6px 0 4px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--ink-muted); font: 400 14px/20px var(--font-ui); cursor: pointer; }
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"], .tab[aria-current] { border-color: var(--accent); color: var(--ink); font-weight: 600; }
+.count { color: var(--ink-muted); font-weight: 400; font-size: 12px; }
+.search { align-items: center; padding: 4px var(--space-3) 8px; display: flex; gap: var(--space-2); }
+
+/* Lists. The same look for a table and for the virtual lists of the tools. */
+.list { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line); background: var(--surface); }
+.grid { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.grid th, .grid td { height: var(--row-height); padding: 0 6px; overflow: hidden; border-bottom: 1px solid var(--line); text-align: left; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.grid thead th { position: sticky; z-index: 1; top: 0; height: 28px; background: var(--header); font-weight: 600; }
+.grid th:first-child, .grid td:first-child { padding-left: var(--space-3); }
+.grid td { color: var(--ink-muted); }
+/* A group in a table: one cell across the row that holds a .group. */
+.grid :is(th, td):has(> .group) { height: auto; padding: 0; border-bottom: 0; }
+.grid .name { color: var(--ink); }
+.grid .name.same { color: var(--ink-muted); }
+.grid tr.on > * { background: var(--accent-tint); }
+.grid tr.on .name { color: var(--ink); font-weight: 600; }
+.grid .number { text-align: right; padding-right: var(--space-4); }
+.grid .cell { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.grid .cell > span { overflow: hidden; text-overflow: ellipsis; }
+.list-header, .list-row { display: grid; align-items: center; gap: 12px; padding: 0 var(--space-3); }
+.list-header { position: sticky; z-index: 1; top: 0; min-height: 28px; border-bottom: 1px solid var(--line); background: var(--header); }
+.list-header button { overflow: hidden; padding: 5px 0; border: 0; background: none; color: inherit; font: 600 13px/18px var(--font-ui); text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.rows { position: relative; outline: none; }
+.rows:focus-visible .active { outline: 2px solid var(--accent); outline-offset: -2px; }
+.list-row { position: absolute; right: 0; left: 0; border-bottom: 1px solid var(--line); color: var(--ink-muted); cursor: pointer; }
+.list-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-row .name { color: var(--ink); }
+.list-row .name.same { color: var(--ink-muted); }
+.list-row:hover { background: var(--ground); }
+.list-row.checked, .list-row.selected { background: var(--accent-tint); }
+.list-row.checked .name, .list-row.selected .name { color: var(--ink); font-weight: 600; }
+.list-row input { pointer-events: none; }
+.empty { padding: 24px var(--space-3); color: var(--ink-muted); text-align: center; }
+.full { padding: 2px var(--space-3); overflow-wrap: anywhere; color: var(--ink-muted); }
+
+/* Detail pane: whose it is, one sentence of facts, then groups that say where a role comes from. */
+.detail-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 4px var(--space-4); padding: 4px var(--space-3) 8px; }
+.group { display: flex; align-items: center; gap: var(--space-2); min-height: 28px; padding: 0 var(--space-3); border-bottom: 1px solid var(--line); background: var(--header); }
+.group > .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group strong { font-weight: 600; }
+.group .count { margin-left: auto; }
+.line .second { display: block; color: var(--ink-muted); font-size: 12px; line-height: 16px; }
+.line { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: var(--row-height); padding: 2px var(--space-3); border-bottom: 1px solid var(--line); }
+.tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1); }
+.tag { display: inline-flex; align-items: center; gap: var(--space-1); padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--ground); color: var(--ink-muted); font-size: 12px; line-height: 18px; white-space: nowrap; }
+.tag.own { border-color: var(--accent); background: var(--surface); color: var(--accent); }
+.tag.gain { border-color: transparent; background: var(--gain-tint); color: var(--gain); }
+.tag.loss { border-color: transparent; background: var(--loss-tint); color: var(--loss); }
+.tag.off { border-color: transparent; background: var(--error-tint); color: var(--error); }
+
+/* Depth of access, as Dataverse draws it: an empty circle that fills up. */
+.depth { --fill: 0%; display: inline-block; flex: none; width: 16px; height: 16px; border: 1.5px solid var(--ink); border-radius: 50%; background: conic-gradient(var(--accent) var(--fill), var(--surface) 0); }
+.depth.d0 { border-color: var(--line-strong); } .depth.d1 { --fill: 25%; } .depth.d2 { --fill: 50%; } .depth.d3 { --fill: 75%; } .depth.d4 { --fill: 100%; }
+
+/* The action bar: what is checked, where, and what you can do with it. The one dark thing on the screen. */
+.action-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: var(--bar-height); padding: 8px var(--space-3) 8px var(--space-4); background: var(--bar); color: var(--on-bar); }
+.action-bar.production { background: var(--bar-production); }
+.action-bar .say { flex: 1 1 280px; min-width: 0; }
+/* The actions stay together. They go below the text only when they do not fit beside it. */
+.action-bar .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); min-width: 0; margin-left: auto; }
+.action-bar .say strong { display: block; font: 600 14px/20px var(--font-ui); }
+.action-bar .say span { color: var(--on-bar-muted); font-size: 12px; line-height: 16px; }
+.action-bar .btn { min-height: var(--bar-control-height); padding: 6px 14px; border-color: var(--on-bar); background: var(--on-bar); color: var(--on-bar-button); }
+.action-bar .btn:hover { background: var(--on-bar-muted); }
+.action-bar .btn.quiet { background: none; color: var(--on-bar); }
+.action-bar .btn.quiet:hover { text-decoration: underline; }
+.action-bar .btn:disabled { border-color: var(--on-bar-muted); background: none; color: var(--on-bar-muted); opacity: 1; }
+.action-bar .check { margin-right: var(--space-2); max-width: 230px; color: var(--on-bar); font-size: 12px; line-height: 16px; }
+.action-bar .box, .action-bar input[type="checkbox"] { border-color: var(--on-bar); background: none; }
+.action-bar .box.on, .action-bar input[type="checkbox"]:checked { background: var(--on-bar); }
+.action-bar .box.on::after, .action-bar input[type="checkbox"]:checked::after { border-color: var(--on-bar-button); }
+.action-bar :focus-visible { outline-color: var(--on-bar); outline-offset: 2px; }
+
+/* Dialogs: the question with the real numbers, where, what gets wider or narrower, then every change. */
+.shade { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; background: rgb(9 22 24 / .55); }
+.dialog { display: flex; flex-direction: column; gap: var(--space-3); width: min(640px, 100%); max-height: 100%; overflow: hidden; border-radius: var(--radius-dialog); background: var(--surface); color: var(--ink); box-shadow: 0 16px 48px rgb(9 22 24 / .35); }
+.dialog > * { margin: 0 var(--space-6); }
+.dialog > :first-child { margin-top: var(--space-6); }
+.dialog .where { padding: 6px var(--space-3); border-radius: var(--radius-control); background: var(--bar); color: var(--on-bar); }
+.dialog .where.production { background: var(--bar-production); }
+.dialog .message { border-radius: var(--radius-control); }
+.changes { overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-control); }
+.changes .line:last-child { border-bottom: 0; }
+.dialog .buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: var(--space-3) var(--space-6); border-top: 1px solid var(--line); background: var(--ground); }
+.dialog .buttons .btn { min-height: var(--bar-control-height); }
+.dialog .buttons .push { margin-left: auto; }
+
+/* A zoomed window: one pane below the other. */
+@media (max-width: 640px) {
+    .columns { grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(260px, 1fr); overflow-y: auto; }
+    .columns > section + section { border-top: 1px solid var(--line); border-left: 0; }
+}
+/* Windows contrast themes choose the colours. The bar keeps an edge, the checked rows keep the tick. */
+@media (forced-colors: active) {
+    .action-bar { border-top: 2px solid; }
+    .btn, .tag, .tab[aria-selected="true"] { border-color: ButtonText; }
+    .box.on, .addon input[type="checkbox"]:checked, .depth { forced-color-adjust: none; border-color: Highlight; background-color: Highlight; }
+    .depth { background: conic-gradient(CanvasText var(--fill), Canvas 0); border-color: CanvasText; }
+    .list-row.checked, .list-row.selected { outline: 1px solid Highlight; outline-offset: -1px; }
+}

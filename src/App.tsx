@@ -1,4 +1,4 @@
-import { Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, FluentProvider, Input, ProgressBar, Spinner, Tab, TabList, webDarkTheme, webLightTheme } from "@fluentui/react-components";
+import { FluentProvider, ProgressBar, Spinner, Tab, TabList } from "@fluentui/react-components";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { applyOperations, loadHeldRoles, loadRoleData } from "./data/dataverse";
 import { message } from "./data/query";
@@ -8,8 +8,10 @@ import { onePerRole, type BusinessUnitMode, type ChangeAction, type HeldRoles, t
 import { openInInspector } from "./ui/inspector";
 import { confirmation, hiddenText, nothingToChange, summarize, type Confirmation } from "./ui/messages";
 import { Environment } from "./ui/Environment";
-import { focusFirst, Lines, ResultDialog, Target as ChangeTarget, type Summary } from "./ui/Result";
+import { ActionBar, Count, DialogFrame, Lines, ListHelpers, Minus, Notes, Plus } from "./ui/Frame";
+import { focusFirst, ResultDialog, type Result } from "./ui/Result";
 import { SelectionList, type Column } from "./ui/SelectionList";
+import { themes } from "./ui/theme";
 import type { JobKind } from "./domain/session";
 import { Cancelled, CHANGED, changedTo, useConnection, useSession, useTheme, useWaitingText, type Connection, type Job } from "./ui/useHost";
 
@@ -36,18 +38,18 @@ const NONE: ReadonlySet<string> = new Set();
 const MODE_LABEL: Record<BusinessUnitMode, string> = { modernized: "modernized", classic: "classic", unknown: "could not be read" };
 
 const ROLE_COLUMNS: Column<SecurityRole>[] = [
-    { header: "Security Role", width: "1.4fr", value: (role) => role.name },
+    { header: "Security Role", width: "1.4fr", isName: true, value: (role) => role.name },
     { header: "Business Unit", width: "1fr", value: (role) => role.businessUnitName },
 ];
 const CLASSIC_ROLE_COLUMNS = ROLE_COLUMNS.slice(0, 1);
 const TARGET_COLUMNS: Record<TargetType, Column<Target>[]> = {
     team: [
-        { header: "Team", width: "1.4fr", value: (team) => team.name },
+        { header: "Team", width: "1.4fr", isName: true, value: (team) => team.name },
         { header: "Business Unit", width: "1fr", value: (team) => team.businessUnitName },
         { header: "Type", width: "0.7fr", isOptional: true, value: (team) => team.teamType },
     ],
     user: [
-        { header: "User", width: "1.4fr", value: (user) => user.name },
+        { header: "User", width: "1.4fr", isName: true, value: (user) => user.name },
         { header: "Business Unit", width: "1fr", value: (user) => user.businessUnitName },
         { header: "Disabled", width: "70px", value: (user) => (user.isDisabled ? "Yes" : "") },
     ],
@@ -84,7 +86,7 @@ export default function App() {
     const [error, setError] = useState("");
     const [pending, setPending] = useState<Pending>();
     /** The latest result, and whether it is on screen. It can be opened again until the next change or switch. */
-    const [result, setResult] = useState<{ summary: Summary; when: string; isOpen: boolean }>();
+    const [result, setResult] = useState<Result>();
     const [backup, setBackup] = useState("");
     /** Roles the Role Inspector has sent. They wait until the lists are there and nothing else is going on. */
     const [takeOver, setTakeOver] = useState<TakeOver>();
@@ -197,7 +199,7 @@ export default function App() {
         setBackup("");
         setError("");
         const [is, them] = rows.length === 1 ? ["is", "it"] : ["are", "them"];
-        setNotice(`${countOf(rows.length, "role")} of ${from} ${is} checked. Nothing was changed. Now check the ${type}s that should get ${them}, and click "Add roles to ${type}(s)".${missing ? ` ${notFound(missing)}` : ""}`);
+        setNotice(`${countOf(rows.length, "role")} of ${from} ${is} checked. Nothing was changed. Now check the ${type}s that should get ${them}, and click "Add roles to ${type}s".${missing ? ` ${notFound(missing)}` : ""}`);
     };
 
     useEffect(() => {
@@ -222,7 +224,7 @@ export default function App() {
             const { businessUnitMode, connection, roles: allRoles } = data;
             const plan = planChanges({ action, allBusinessUnits, targets: checkedTargets, checkedRoles, allRoles, held, businessUnitMode });
             if (plan.operations.length === 0) return setError(nothingToChange(plan, action, type));
-            setPending({ action, plan, held, connection, confirmation: confirmation({ action, connection, businessUnitMode, allBusinessUnits, checkedRoles, hiddenCount, plan }) });
+            setPending({ action, plan, held, connection, confirmation: confirmation({ action, businessUnitMode, allBusinessUnits, checkedRoles, hiddenCount, plan }) });
         });
     };
 
@@ -240,7 +242,7 @@ export default function App() {
                 onProgress: (completed) => setProgress((current) => ({ ...start, completed, stopping: current?.stopping })),
                 signal: controller.signal,
             });
-            setResult({ summary: summarize(log, action, operations.length, connection.name), when: new Date().toLocaleString(), isOpen: true });
+            setResult({ summary: summarize(log, action, operations.length), connection, when: new Date().toLocaleString(), isOpen: true });
         });
     };
 
@@ -285,24 +287,35 @@ export default function App() {
     };
 
     const idle = Boolean(data) && !busy;
-    const notLoaded = connectionChanged ? changedTo(connection) : "Click Load / Refresh.";
+    const notLoaded = connectionChanged ? changedTo(connection) : "Click Load / Refresh to read the roles.";
+    const headline = !data
+        ? "Nothing loaded"
+        : checkedRoles.length + checkedTargets.length === 0
+          ? `Check roles on the left and ${type}s on the right`
+          : `${countOf(checkedRoles.length, "role")} and ${countOf(checkedTargets.length, type)} checked`;
+    const detail = !data ? "Adds and removes security roles on teams and users." : `${hiddenCount > 0 ? `${hiddenText(hiddenCount)} ` : ""}Nothing changes until you confirm.`;
 
     return (
-        <FluentProvider theme={theme === "dark" ? webDarkTheme : webLightTheme} className="host">
+        <FluentProvider theme={themes[theme]} className="host addon">
             <main ref={main}>
                 <div className="toolbar">
-                    <Button appearance="primary" size="small" disabled={Boolean(busy)} onClick={() => void load()}>
+                    <button type="button" className="btn primary" disabled={Boolean(busy)} onClick={() => void load()}>
                         Load / Refresh
-                    </Button>
-                    <Checkbox label="Ignore Agent Teams" title="Hides the teams that Copilot Studio agents create for themselves." checked={ignoreAgentTeams} onChange={(_, state) => setIgnoreAgentTeams(Boolean(state.checked))} />
+                    </button>
+                    <label className="check" title="Hides the teams that Copilot Studio agents create for themselves.">
+                        <input type="checkbox" checked={ignoreAgentTeams} onChange={(event) => setIgnoreAgentTeams(event.target.checked)} />
+                        Ignore agent teams
+                    </label>
                     {data && (
-                        <span title="Read from the environment. With classic business units every role is shown once, not once per business unit.">Business units: {MODE_LABEL[data.businessUnitMode]}</span>
+                        <span className="muted" title="Read from the environment. With classic business units every role is shown once, not once per business unit.">
+                            Business units: {MODE_LABEL[data.businessUnitMode]}
+                        </span>
                     )}
                     <Environment connection={connection} />
                 </div>
 
                 {error && (
-                    <p className="error" role="alert">
+                    <p className="message error" role="alert">
                         {error}
                     </p>
                 )}
@@ -314,77 +327,78 @@ export default function App() {
                     </p>
                 )}
                 {/* A switch closes the confirmation, and with it the place where this is shown otherwise. */}
-                {backup && !pending && <p className="notice" role="status">{backup}</p>}
-                {notice && data && <p className="notice" role="status">{notice}</p>}
-                {data?.businessUnitMode === "modernized" && <p className="hint">The same role is listed once per business unit. The business unit decides whose data it opens.</p>}
+                {backup && !pending && <p className="message done" role="status">{backup}</p>}
+                {notice && data && <p className="message done" role="status">{notice}</p>}
+                {data?.businessUnitMode === "modernized" && <p className="message hint">The same role is listed once per business unit. The business unit decides whose data it opens.</p>}
 
                 <div className="columns">
                     <section>
                         <div className="strip">
-                            <strong>Security roles</strong>
-                            <SelectButtons onSelect={() => setCheckedRoleIds(toggled(checkedRoleIds, shownRoles.map((role) => role.id), true))} onDeselect={() => setCheckedRoleIds(NONE)} />
+                            <h2 className="section">
+                                Security roles <Count shown={shownRoles.length} total={roles.length} />
+                            </h2>
+                            <ListHelpers onSelectAll={() => setCheckedRoleIds(toggled(checkedRoleIds, shownRoles.map((role) => role.id), true))} onClear={() => setCheckedRoleIds(NONE)} />
                         </div>
-                        <Input size="small" type="search" placeholder="Search..." aria-label="Search roles" value={roleFilter} onChange={(_, state) => setRoleFilter(state.value)} />
+                        <div className="search">
+                            <input className="field" type="search" placeholder="Search..." aria-label="Search roles" value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)} />
+                        </div>
                         <SelectionList key={String(isClassic)} label="Security roles" items={shownRoles} columns={isClassic ? CLASSIC_ROLE_COLUMNS : ROLE_COLUMNS} checkedIds={checkedRoleIds} onToggle={(ids, checked) => setCheckedRoleIds(toggled(checkedRoleIds, ids, checked))} empty={data ? "No role matches the search." : notLoaded} />
                     </section>
 
-                    <div className="actions">
-                        <Button className="add" disabled={!idle} onClick={(event) => ask("add", event.currentTarget)}>
-                            Add roles to {type}(s)
-                        </Button>
-                        <Button className="remove" disabled={!idle} onClick={(event) => ask("remove", event.currentTarget)}>
-                            Remove roles from {type}(s)
-                        </Button>
-                        <Checkbox
-                            label="Also remove copies from other business units"
-                            title={isClassic ? "Always on with classic business units, where a row stands for the role in every business unit." : "Only for removing. The confirmation lists the copies it finds."}
-                            checked={isClassic || allBusinessUnits}
-                            disabled={isClassic}
-                            onChange={(_, state) => setAllBusinessUnits(Boolean(state.checked))}
-                        />
-                        {hiddenCount > 0 && <p className="hidden-rows">{hiddenText(hiddenCount)}</p>}
-                    </div>
-
                     <section>
                         <div className="strip">
-                            <TabList size="small" selectedValue={type} disabled={Boolean(busy)} onTabSelect={(_, tab) => setType(tab.value as TargetType)}>
-                                <Tab value="team">Teams</Tab>
-                                <Tab value="user">Users</Tab>
+                            <TabList selectedValue={type} disabled={Boolean(busy)} onTabSelect={(_, tab) => setType(tab.value as TargetType)}>
+                                {(["team", "user"] as const).map((value) => (
+                                    <Tab key={value} value={value}>
+                                        {value === "team" ? "Teams" : "Users"} {value === type && <Count shown={shownTargets.length} total={targets.length} />}
+                                    </Tab>
+                                ))}
                             </TabList>
-                            <Button size="small" appearance="subtle" disabled={!idle} onClick={inspect}>
-                                Inspect in Role Inspector
-                            </Button>
-                            <SelectButtons onSelect={() => setCheckedTargetIds(toggled(checkedTargetIds, shownTargets.map((target) => target.id), true))} onDeselect={() => setCheckedTargetIds(NONE)} />
+                            <ListHelpers onSelectAll={() => setCheckedTargetIds(toggled(checkedTargetIds, shownTargets.map((target) => target.id), true))} onClear={() => setCheckedTargetIds(NONE)}>
+                                <button type="button" className="btn link" disabled={!idle} title={`Opens the Role Inspector for the checked ${type}.`} onClick={inspect}>
+                                    Inspect
+                                </button>
+                            </ListHelpers>
                         </div>
-                        <Input size="small" type="search" placeholder="Search..." aria-label={`Search ${type}s`} value={targetFilter} onChange={(_, state) => setTargetFilter(state.value)} />
+                        <div className="search">
+                            <input className="field" type="search" placeholder="Search..." aria-label={`Search ${type}s`} value={targetFilter} onChange={(event) => setTargetFilter(event.target.value)} />
+                        </div>
                         <SelectionList label={type === "team" ? "Teams" : "Users"} items={shownTargets} columns={TARGET_COLUMNS[type]} checkedIds={checkedTargetIds} onToggle={(ids, checked) => setCheckedTargetIds(toggled(checkedTargetIds, ids, checked))} empty={data ? `No ${type} matches the search or filter.` : notLoaded} />
                     </section>
                 </div>
 
-                <footer>
-                    <span>
-                        {data
-                            ? `Roles: ${shownRoles.length} shown (${roles.length} total, ${checkedRoles.length} checked)   |   ${type === "team" ? "Teams" : "Users"}: ${shownTargets.length} shown (${targets.length} total, ${checkedTargets.length} checked)`
-                            : "Adds and removes security roles on teams and users."}
-                    </span>
+                <ActionBar headline={headline} detail={detail} connection={connection}>
                     {result && (
-                        <Button
-                            size="small"
+                        <button
+                            type="button"
+                            className="btn quiet"
                             onClick={(event) => {
                                 actionButton.current = event.currentTarget;
                                 setResult({ ...result, isOpen: true });
                             }}
                         >
                             Last result
-                        </Button>
+                        </button>
                     )}
-                </footer>
+                    <label className="check" title={isClassic ? "Always on with classic business units, where a row stands for the role in every business unit." : "Only for removing. The confirmation lists the copies it finds."}>
+                        <input type="checkbox" checked={isClassic || allBusinessUnits} disabled={isClassic} onChange={(event) => setAllBusinessUnits(event.target.checked)} />
+                        Also remove copies from other business units
+                    </label>
+                    <button type="button" className="btn" disabled={!idle} onClick={(event) => ask("remove", event.currentTarget)}>
+                        <Minus />
+                        Remove roles from {type}s
+                    </button>
+                    <button type="button" className="btn" disabled={!idle} onClick={(event) => ask("add", event.currentTarget)}>
+                        <Plus />
+                        Add roles to {type}s
+                    </button>
+                </ActionBar>
             </main>
 
             {busy && (
                 <div className="busy" role="status">
                     {progress ? (
-                        <div className="progress">
+                        <div>
                             <strong>{busy}</strong>
                             <BusyIn name={busyIn ?? connection?.name} />
                             {waitingText && <p>{waitingText}</p>}
@@ -393,30 +407,34 @@ export default function App() {
                                 {progress.completed} of {progress.total}
                                 {progress.completed > 0 && progress.completed < progress.total && `, about ${timeLeft(progress)} left`}
                             </p>
-                            <Button
+                            <button
+                                type="button"
+                                className="btn"
                                 autoFocus
-                                disabledFocusable={progress.stopping}
+                                aria-disabled={progress.stopping}
                                 onClick={() => {
                                     cancel.current?.abort();
                                     setProgress({ ...progress, stopping: true });
                                 }}
                             >
                                 {progress.stopping ? "Stopping..." : "Stop after this change"}
-                            </Button>
+                            </button>
                         </div>
                     ) : (
-                        <div className="progress">
+                        <div>
                             <Spinner label={busy} />
                             <BusyIn name={busyIn ?? connection?.name} />
                             {session.canCancel && (
-                                <Button
+                                <button
+                                    type="button"
+                                    className="btn"
                                     onClick={() => {
                                         session.cancel();
                                         refocus();
                                     }}
                                 >
                                     Cancel
-                                </Button>
+                                </button>
                             )}
                         </div>
                     )}
@@ -425,81 +443,58 @@ export default function App() {
 
             {/* Mounted only while needed, so a closing dialog never shows up empty. */}
             {pending && !connectionChanged && (
-                <Dialog open onOpenChange={closeDialog}>
-                    <DialogSurface>
-                        <DialogBody>
-                            <DialogTitle>{pending.confirmation.title}</DialogTitle>
-                            <DialogContent className="details" tabIndex={0} role="region" aria-label="What will change">
-                                <ChangeTarget connection={pending.connection} />
-                                {pending.confirmation.warnings.map((warning) => (
-                                    <p className="warning" key={warning}>
-                                        <strong>Warning:</strong> {warning}
-                                    </p>
-                                ))}
-                                <Lines lines={pending.confirmation.notes} />
-                                <strong>Changes:</strong>
-                                <Lines lines={pending.confirmation.changes} />
-                            </DialogContent>
-                            {(backup || error) && <p role="status">{error || backup}</p>}
-                            <DialogActions>
-                                <Button className="first" disabled={Boolean(busy)} onClick={() => void saveBackup(pending)}>
-                                    Save current roles
-                                </Button>
-                                <Button ref={focusFirst} onClick={closeDialog}>
-                                    Cancel
-                                </Button>
-                                <Button appearance="primary" className={pending.action === "add" ? undefined : "danger"} disabled={Boolean(busy)} onClick={() => apply(pending)}>
-                                    {pending.action === "add" ? "Add roles" : "Remove roles"}
-                                </Button>
-                            </DialogActions>
-                        </DialogBody>
-                    </DialogSurface>
-                </Dialog>
+                <DialogFrame
+                    title={pending.confirmation.title}
+                    connection={pending.connection}
+                    label="What will change"
+                    status={error || backup}
+                    onClose={closeDialog}
+                    buttons={
+                        <>
+                            <button type="button" className="btn" disabled={Boolean(busy)} onClick={() => void saveBackup(pending)}>
+                                Save current roles
+                            </button>
+                            <button type="button" className="btn push" ref={focusFirst} onClick={closeDialog}>
+                                Cancel
+                            </button>
+                            <button type="button" className="btn primary" disabled={Boolean(busy)} onClick={() => apply(pending)}>
+                                {pending.action === "add" ? "Add roles" : "Remove roles"}
+                            </button>
+                        </>
+                    }
+                >
+                    <Notes warnings={pending.confirmation.warnings} notes={pending.confirmation.notes} />
+                    <strong>Changes:</strong>
+                    <Lines lines={pending.confirmation.changes} />
+                </DialogFrame>
             )}
 
             {/* Rows checked earlier count too, even if the search hides them, so they are never mixed with these. */}
-            {offer && !isRefused && hasChecked && (
-                <Dialog open onOpenChange={() => setTakeOver(undefined)}>
-                    <DialogSurface>
-                        <DialogBody>
-                            <DialogTitle>
-                                Replace what is checked now with {countOf(offer.rows.length, "role")} of {offer.from}?
-                            </DialogTitle>
-                            <DialogContent className="details" tabIndex={0} role="region" aria-label="Roles to take over">
-                                <ChangeTarget connection={data!.connection} />
-                                <p>All rows that are checked now, also hidden ones, are unchecked.</p>
-                                {offer.missing > 0 && <p>{notFound(offer.missing)}</p>}
-                                <strong>Roles:</strong>
-                                <Lines lines={offer.rows.map((role) => (isClassic ? role.name : `${role.name} (${role.businessUnitName})`))} />
-                            </DialogContent>
-                            <DialogActions>
-                                <Button ref={focusFirst} onClick={() => setTakeOver(undefined)}>
-                                    Cancel
-                                </Button>
-                                <Button appearance="primary" onClick={() => accept(offer)}>
-                                    Replace
-                                </Button>
-                            </DialogActions>
-                        </DialogBody>
-                    </DialogSurface>
-                </Dialog>
+            {offer && data && !isRefused && hasChecked && (
+                <DialogFrame
+                    title={`Replace what is checked now with ${countOf(offer.rows.length, "role")} of ${offer.from}?`}
+                    connection={data.connection}
+                    label="Roles to take over"
+                    onClose={() => setTakeOver(undefined)}
+                    buttons={
+                        <>
+                            <button type="button" className="btn push" ref={focusFirst} onClick={() => setTakeOver(undefined)}>
+                                Cancel
+                            </button>
+                            <button type="button" className="btn primary" onClick={() => accept(offer)}>
+                                Replace
+                            </button>
+                        </>
+                    }
+                >
+                    <Notes warnings={[]} notes={["All rows that are checked now, also hidden ones, are unchecked.", ...(offer.missing > 0 ? [notFound(offer.missing)] : [])]} />
+                    <strong>Roles:</strong>
+                    <Lines lines={offer.rows.map((role) => (isClassic ? role.name : `${role.name} (${role.businessUnitName})`))} />
+                </DialogFrame>
             )}
 
-            {result?.isOpen && <ResultDialog summary={result.summary} when={result.when} onClose={closeDialog} />}
+            {result?.isOpen && <ResultDialog result={result} onClose={closeDialog} />}
         </FluentProvider>
-    );
-}
-
-function SelectButtons({ onSelect, onDeselect }: { onSelect: () => void; onDeselect: () => void }) {
-    return (
-        <span className="select">
-            <Button size="small" appearance="subtle" title="Checks the rows shown." onClick={onSelect}>
-                Select all
-            </Button>
-            <Button size="small" appearance="subtle" title="Also clears rows the search hides." onClick={onDeselect}>
-                Deselect all
-            </Button>
-        </span>
     );
 }
 

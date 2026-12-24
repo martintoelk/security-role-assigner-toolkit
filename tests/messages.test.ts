@@ -8,7 +8,6 @@ const user: Target = { id: "u", name: "Anna Adler", businessUnitId: "bu", busine
 const plan = (change: Partial<Plan> = {}): Plan => ({ operations: [{ action: "add", target: user, role }], unchanged: 0, withoutCopy: [], unknownRoles: [], ...change });
 const input = (change: Partial<ConfirmInput> = {}): ConfirmInput => ({
     action: "add",
-    connection: { id: "c", name: "Contoso Live", url: "https://contoso.crm4.dynamics.com", environment: "Production" },
     businessUnitMode: "modernized",
     allBusinessUnits: false,
     checkedRoles: [role],
@@ -22,7 +21,7 @@ describe("confirmation", () => {
     it("counts what really changes, warns first, and lists every change", () => {
         expect(confirmation(input({ hiddenCount: 1, plan: plan({ unchanged: 2 }) }))).toEqual({
             title: "Add 1 role assignment to 1 user?",
-            warnings: ["This is a production environment.", "1 disabled user will get roles too."],
+            warnings: ["1 disabled user will get roles too."],
             notes: [
                 "Skipped: 2 already assigned.",
                 "1 checked row is hidden by the search. It is included.",
@@ -63,9 +62,8 @@ describe("confirmation", () => {
 describe("summarize", () => {
     it("lists failed, then not known, then done, with numbers that add up", () => {
         const results = [applied, { ...applied, error: "Not allowed." }, { ...applied, error: "socket hang up", isUnknown: true }];
-        expect(summarize({ results, stopped: "You stopped it." }, "add", 5, "Contoso Live")).toEqual({
+        expect(summarize({ results, stopped: "You stopped it." }, "add", 5)).toEqual({
             title: "Not known whether everything was saved",
-            environment: "Contoso Live",
             text: "You stopped it. Added 1 of 5 role assignments, 1 failed, 1 not known, 2 not attempted.",
             sections: [
                 { title: "Failed (1)", lines: ["Anna Adler + Salesperson (Contoso): Not allowed."] },
@@ -77,7 +75,7 @@ describe("summarize", () => {
     });
 
     it("names the result after the worst that happened", () => {
-        const title = (...args: [Parameters<typeof summarize>[0], number]) => summarize(args[0], "add", args[1], "").title;
+        const title = (...args: [Parameters<typeof summarize>[0], number]) => summarize(args[0], "add", args[1]).title;
         expect(title({ results: [applied] }, 1)).toBe("Finished");
         expect(title({ results: [{ ...applied, error: "Not allowed." }] }, 1)).toBe("Finished with errors");
         expect(title({ results: [applied], stopped: "You stopped it." }, 2)).toBe("Stopped early");
@@ -85,11 +83,11 @@ describe("summarize", () => {
 
     it("names the target's own copy when an unknown mode may be the reason", () => {
         const operation = { ...applied.operation, ownCopy: { ...role, id: "copy", businessUnitName: "Sales" } };
-        expect(summarize({ results: [{ operation, error: "Wrong business unit." }] }, "add", 1, "").sections[0].lines[0]).toContain("Wrong business unit. If this environment uses classic business units, add the copy from Sales");
+        expect(summarize({ results: [{ operation, error: "Wrong business unit." }] }, "add", 1).sections[0].lines[0]).toContain("Wrong business unit. If this environment uses classic business units, add the copy from Sales");
     });
 
     it("says a missing privilege in plain words before the text of Dataverse", () => {
         const error = "Principal user is missing prvAssignRole privilege";
-        expect(summarize({ results: [{ ...applied, error }] }, "add", 1, "").sections[0].lines[0]).toContain(`You don't have the privilege for this (prvAssignRole). Dataverse says: ${error}`);
+        expect(summarize({ results: [{ ...applied, error }] }, "add", 1).sections[0].lines[0]).toContain(`You don't have the privilege for this (prvAssignRole). Dataverse says: ${error}`);
     });
 });

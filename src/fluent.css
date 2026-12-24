@@ -1,0 +1,26 @@
+/* Fits what the tools take from Fluent (tabs, dialogs, menus, the spinner) into addon.css. Same file in all three role tools. */
+html, body, #root { height: 100%; margin: 0; }
+/* Only the page: Fluent also puts these classes on the layer that holds dialogs and menus. */
+#root > .host { height: 100%; background: var(--ground); }
+.host:not(#root > .host) { background: none; }
+main { display: flex; flex-direction: column; height: 100%; }
+
+.btn.link:disabled { border-color: transparent; }
+
+.strip .fui-TabList { height: 40px; margin-left: -10px; }
+.strip .fui-Tab { white-space: nowrap; }
+
+.busy { position: fixed; z-index: 10; inset: 0; display: grid; place-items: center; background: rgb(9 22 24 / .55); }
+.busy > div { display: grid; gap: 12px; justify-items: center; min-width: min(320px, 90%); max-width: min(440px, 90%); padding: 20px 28px; border-radius: var(--radius-dialog); background: var(--surface); box-shadow: 0 16px 48px rgb(9 22 24 / .35); }
+
+.addon .fui-DialogSurface.dialog { display: flex; width: min(640px, calc(100% - 32px)); max-width: none; max-height: calc(100% - 32px); padding: 0; border: 0; border-radius: var(--radius-dialog); }
+/* Fluent puts an invisible element in front, so :first-child is not the title. */
+.dialog > .title { flex: none; margin-top: var(--space-6); }
+.dialog .where { flex: none; overflow-wrap: anywhere; }
+.dialog .where span { display: block; color: var(--on-bar-muted); font-size: 12px; line-height: 16px; }
+.dialog .details { display: grid; flex: 0 1 auto; align-content: start; gap: var(--space-2); min-height: 0; overflow: auto; overflow-wrap: anywhere; }
+.dialog .details .line { min-height: 28px; }
+.dialog .details .changes { margin-top: var(--space-1); overflow: visible; }
+.dialog .btn, .busy .btn { flex: none; }
+
+@media (max-width: 640px) { main { overflow-y: auto; } .columns { flex: 1 0 560px; } }

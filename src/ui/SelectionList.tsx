@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
-const ROW_HEIGHT = 28;
+const ROW_HEIGHT = 24;
 const OVERSCAN = 8;
 /** With less than this for each column, the optional ones are left out. */
 const COLUMN_WIDTH = 130;
@@ -12,6 +12,8 @@ export interface Column<T> {
     value: (item: T) => string;
     /** Left out when the list is narrow, so that the names stay readable. */
     isOptional?: boolean;
+    /** The name of the row. Written once in full ink where several rows in a row share it. */
+    isName?: boolean;
 }
 
 interface Props<T> {
@@ -150,7 +152,7 @@ export function SelectionList<T extends { id: string }>({ label, items, columns:
                             >
                                 <input type="checkbox" checked={checked} readOnly tabIndex={-1} aria-hidden="true" />
                                 {columns.map((column) => (
-                                    <span key={column.header} title={fullText(item)}>
+                                    <span key={column.header} title={fullText(item)} className={column.isName ? (index > 0 && column.value(rows[index - 1]) === column.value(item) ? "name same" : "name") : undefined}>
                                         {column.value(item)}
                                     </span>
                                 ))}

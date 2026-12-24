@@ -2,7 +2,6 @@ import type { ChangeLog } from "../data/dataverse";
 import type { Operation, Plan } from "../domain/plan";
 import type { BusinessUnitMode, ChangeAction, SecurityRole, TargetType } from "../domain/types";
 import { explain, type Summary } from "./Result";
-import type { Connection } from "./useHost";
 
 const MAX_LINES = 500;
 
@@ -25,7 +24,6 @@ export function nothingToChange(plan: Plan, action: ChangeAction, type: TargetTy
 
 export interface ConfirmInput {
     action: ChangeAction;
-    connection: Connection;
     businessUnitMode: BusinessUnitMode;
     allBusinessUnits: boolean;
     checkedRoles: SecurityRole[];
@@ -42,7 +40,7 @@ export interface Confirmation {
 }
 
 /** What the user must see before anything is changed: where, how much, and every single change. */
-export function confirmation({ action, connection, businessUnitMode, allBusinessUnits, checkedRoles, hiddenCount, plan }: ConfirmInput): Confirmation {
+export function confirmation({ action, businessUnitMode, allBusinessUnits, checkedRoles, hiddenCount, plan }: ConfirmInput): Confirmation {
     const adding = action === "add";
     const { operations, unchanged } = plan;
     const noun = operations[0].target.type;
@@ -55,7 +53,6 @@ export function confirmation({ action, connection, businessUnitMode, allBusiness
     const disabled = adding ? new Set(operations.filter(({ target }) => target.isDisabled).map(({ target }) => target.id)).size : 0;
 
     const warnings = [
-        connection.environment === "Production" && "This is a production environment.",
         unchecked > 0 && `This also removes ${plural(unchecked, "copy", "copies")} from other business units that you did not check.`,
         !adding && isClassic && "Classic business units: every business-unit copy of the checked roles is removed.",
         disabled > 0 && `${plural(disabled, "disabled user")} will get roles too.`,
@@ -81,7 +78,7 @@ export function confirmation({ action, connection, businessUnitMode, allBusiness
 export const hiddenText = (count: number) => `${plural(count, "checked row is", "checked rows are")} hidden by the search.`;
 
 /** The result of a run: what needs attention first, and numbers that add up to what was confirmed. */
-export function summarize({ results, stopped }: ChangeLog, action: ChangeAction, planned: number, environment: string): Summary {
+export function summarize({ results, stopped }: ChangeLog, action: ChangeAction, planned: number): Summary {
     const adding = action === "add";
     const unknown = results.filter((result) => result.isUnknown);
     const failed = results.filter((result) => result.error && !result.isUnknown);
@@ -102,7 +99,6 @@ export function summarize({ results, stopped }: ChangeLog, action: ChangeAction,
     const text = `${adding ? "Added" : "Removed"} ${applied.length.toLocaleString()} of ${plural(planned, "role assignment")}${counts.length > 0 ? `, ${counts.join(", ")}` : ""}.`;
     return {
         title: unknown.length > 0 ? "Not known whether everything was saved" : stopped ? "Stopped early" : failed.length > 0 ? "Finished with errors" : "Finished",
-        environment,
         text: stopped ? `${stopped} ${text}` : text,
         sections: sections.filter((section) => section.lines.length > 0).map((section) => ({ title: `${section.title} (${section.lines.length.toLocaleString()})`, lines: limited(section.lines) })),
     };
