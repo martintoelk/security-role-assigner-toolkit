@@ -1,4 +1,4 @@
-import { Dialog, DialogSurface, ProgressBar, Spinner } from "@fluentui/react-components";
+import { Dialog, DialogSurface, ProgressBar, Spinner, useFocusFinders } from "@fluentui/react-components";
 import { createContext, useContext, useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import type { Connection } from "./useHost";
 
@@ -43,7 +43,10 @@ export type Tone = "error" | "warning" | "done" | "info";
  */
 export function Message({ tone, children }: { tone: Tone; children: ReactNode }) {
     const line = useRef<HTMLParagraphElement>(null);
-    useEffect(() => line.current?.scrollIntoView?.({ block: "nearest" }), []);
+    // In braces: newer browsers return a promise here, and React would call it as the clean-up.
+    useEffect(() => {
+        line.current?.scrollIntoView?.({ block: "nearest" });
+    }, []);
     return (
         <p className={`message ${tone}`} role={tone === "error" ? "alert" : "status"} ref={line}>
             {tone === "error" ? <strong>Error: </strong> : tone === "warning" && <strong>Warning: </strong>}
@@ -63,6 +66,9 @@ interface BarProps {
 
 /** What is checked or shown, in which environment, and what can be done with it. */
 export function ActionBar({ headline, detail, connection, isReadOnly, children }: BarProps) {
+    // Keeps Fluent's focus manager alive. Otherwise it ends with the last dialog, before it has shown the page to
+    // screen readers again, and #root stays aria-hidden. The bar is the part that is always on screen.
+    useFocusFinders();
     const isRed = isProduction(connection) && !isReadOnly;
     return (
         <footer className={isRed ? "action-bar production" : "action-bar"}>
@@ -104,9 +110,14 @@ interface FrameProps {
 /** Every dialog in the same order: question, environment, details, buttons. */
 export function DialogFrame({ title, connection, label, status, onClose, buttons, children }: FrameProps) {
     const id = useId();
+    const surface = useRef<HTMLDivElement>(null);
+    // In a low window the whole dialog scrolls, and the focus would scroll the question and the environment away.
+    useEffect(() => {
+        if (surface.current) surface.current.scrollTop = 0;
+    }, []);
     return (
         <Dialog open modalType={onClose ? "modal" : "alert"} onOpenChange={onClose}>
-            <DialogSurface className="dialog" aria-labelledby={`${id}title`} aria-describedby={`${id}where ${id}notes`}>
+            <DialogSurface ref={surface} className="dialog" aria-labelledby={`${id}title`} aria-describedby={`${id}where ${id}notes`}>
                 <h2 className="title" id={`${id}title`}>
                     {title}
                 </h2>

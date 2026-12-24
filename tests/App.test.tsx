@@ -71,6 +71,8 @@ beforeEach(async () => {
             utils: { getCurrentTheme: async () => "light", copyToClipboard: async (text: string) => void (copied = text) },
         },
     });
+    // As in Chromium 159, which returns a promise. An effect that hands it on to React crashes the tool.
+    Element.prototype.scrollIntoView = (() => Promise.resolve()) as never;
     document.body.innerHTML = '<div id="root"></div>';
     root = createRoot(document.getElementById("root")!);
     await act(async () => root.render(<App />));

@@ -204,6 +204,8 @@ textarea.field { display: block; resize: vertical; }
 @media (max-height: 480px) {
     .addon .fui-DialogSurface.dialog { display: block; overflow: auto; }
     .dialog .details { overflow: visible; margin-block: var(--space-3); }
+    /* Always in view, so the focus on Cancel leaves the question and the environment on screen. */
+    .dialog .buttons { position: sticky; bottom: 0; }
 }
 /* A finger needs more room than a mouse. */
 @media (pointer: coarse) { .host { --control-height: 36px !important; } .addon .tab { padding-block: 10px 8px; } }
