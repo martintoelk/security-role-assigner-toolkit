@@ -517,11 +517,14 @@ export function Mirror(props: MirrorProps) {
     }, [isBlank]);
     // Tried from the longest on, before anything is painted: 0 all names, 1 numbers, 2 two lines.
     const subject = `${lead ?? ""} ${pickedIds.join()} ${width}`;
-    const [fitted, setFitted] = useState<{ sentence?: object; subject?: string; level: number }>({ level: 0 });
-    const level = fitted.subject === subject && fitted.level === 2 ? 2 : fitted.sentence === sentence && fitted.subject === subject ? fitted.level : 0;
+    // By what the sentence is made of, not by the sentence: while an update of the screen waits, React works out the later ones again
+    // each time it draws. Then the sentence is a new object every time, and this would never end.
+    const madeOf = [saved, draft, words, what.items, allWho];
+    const [fitted, setFitted] = useState<{ madeOf: readonly unknown[]; subject?: string; level: number }>({ madeOf: [], level: 0 });
+    const level = fitted.subject === subject && (fitted.level === 2 || madeOf.every((one, index) => one === fitted.madeOf[index])) ? fitted.level : 0;
     useLayoutEffect(() => {
         const line = headline.current;
-        if (line && level < 2 && line.scrollWidth > line.clientWidth + 1) setFitted({ sentence, subject, level: level + 1 });
+        if (line && level < 2 && line.scrollWidth > line.clientWidth + 1) setFitted({ madeOf, subject, level: level + 1 });
     });
     const detail = said ? words.detail(said) : { text: words.start.text };
     // Where a whole row counts as one change, the rest of it is none that waits.
