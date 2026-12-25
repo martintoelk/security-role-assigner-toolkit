@@ -1,9 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Finder, type Hit } from "./Finder";
 import { Icon } from "./Icon";
 import { arrows, Menu } from "./Menu";
-import { capital, changesOf, countChanges, factOf, holders, listed, many, plural, rowOf, same, tally, toggle, wantedRow, withParts, type Change, type Fact, type Item, type Row, type Rows, type Rules, type Side } from "./rules";
-import { dom, fit, other, START, step, stopOf, type Filter, type Lists, type ScreenEvent } from "./screen";
+import { capital, changesOf, countChanges, factOf, full, holders, listed, many, plural, rowOf, same, tally, toggle, wantedRow, withParts, type Change, type Fact, type Item, type Row, type Rows, type Rules, type Side } from "./rules";
+import { dom, fit, isChoice, other, START, step, stopOf, type Filter, type Lists, type ScreenEvent } from "./screen";
 
 // The screen of the Mirror design. Same file in every web tool: change it in the design, not here.
 // What is picked, filtered, sorted and open is in screen.ts, what the ticks mean in rules.ts.
@@ -26,10 +26,14 @@ export interface Tab {
     columns: readonly Column[];
     /** The filter beside the search, such as "All business units". Its values are the groups, in a tree the places. */
     filter?: string;
+    /** What a group is, such as "Business unit". Then it is a column of the list to pick from too. In a tree it is groupName. */
+    groupName?: string;
 }
 
 /** A filter that an item can be in several times, such as a solution. The tool keeps what is chosen, because it may have to read what is in it. */
 export interface Scope {
+    /** Tells it apart from the others of its side, such as "solution". */
+    id: string;
     /** Without a choice, such as "All solutions". */
     label: string;
     options: readonly { id: string; name: string }[];
@@ -50,20 +54,29 @@ export interface Said {
 /** The verbs, each for one and for several that are picked: ["goes to", "go to"]. */
 type Verb = readonly [string, string];
 export interface Words {
-    /** Before anything is picked: the headline, the line below it, what the empty side says, and the way round. */
-    start: { title: string; text: string; empty: string; lookUp: string };
+    /** Before anything is picked: the headline and the line below it. */
+    start: { title: string; text: string };
     plus: Record<Side, Verb>;
     less: Record<Side, Verb>;
     /** In the row: what happens to it. The side is the one that is picked. */
     row: Record<Side, { plus: string; less: string; moved?: string }>;
     /** The two groups of the list, by what is saved. The side is the one that is picked. */
     groups: Record<Side, (fact: Fact) => string>;
+    /**
+     * What a row has to do with the picked ones, such as the same business unit. Those come first, with that in the head of their
+     * group, and "" is for all others. Undefined: no such groups.
+     */
+    near?: (item: Item, said: Pick<Said, "side" | "picked">) => string | undefined;
+    /** Head of the group of the others: "other business units". */
+    others?: string;
+    /** Who loses something by these changes, such as "112 people can lose access". They are not on screen. */
+    loss?: (changes: readonly Change[]) => string | undefined;
     /** Nothing changes yet: "Case Escalation is with 1 team". Gets the end of the sentence only. */
     idle: (said: Said) => string;
     /** The line below: who gains and who loses. loss is written in red, in front. */
     detail: (said: Said) => { loss?: string; text: string };
-    /** Another headline than "[picked] [verb] [ticked]". */
-    title?: (said: Said) => ReactNode | undefined;
+    /** Short: with numbers for names, because the headline has one line. Another headline than "[picked] [verb] [ticked]". */
+    title?: (said: Said, isShort: boolean) => ReactNode | undefined;
     /** Another word in the row than row.plus and row.less. */
     rowWord?: (fact: Fact, said: Pick<Said, "side" | "picked">) => { text: string; isLoss?: boolean } | undefined;
     /** For a role that nobody has. */
@@ -72,10 +85,13 @@ export interface Words {
     also: Record<Side, string>;
     /** What a row of "who" says about itself while it is picked from. Without it: "3 roles". */
     holds?: (item: Item, row: Row) => string;
+    /** Heads of the column with that, and with who has a role, in the lists to pick from. */
+    counts: Record<Side, string>;
 }
 
 export interface MirrorProps {
-    what: { label: string; one: string; items: readonly Item[] };
+    /** from: what the business unit beside the names is called in the head of its column. */
+    what: { label: string; one: string; items: readonly Item[]; from?: string };
     tabs: readonly Tab[];
     saved: Rows;
     draft: Rows;
@@ -86,8 +102,8 @@ export interface MirrorProps {
     parts?: { title: string; headers: Record<Side, string>; options: (who: Item, what: Item) => readonly { id: string; name: string }[]; nameOf: (part: string) => string };
     /** Makes the list a tree: place, group, item. The filters are the kinds of items, such as ["form", "Forms"]. */
     tree?: { kinds: readonly (readonly [one: string, label: string])[]; places: readonly { name: string; item?: Item }[]; groupName: string; states: Record<string, (item: Item, picked: readonly Item[]) => boolean> };
-    /** One more filter for each side. */
-    scopes?: Partial<Record<Side, Scope>>;
+    /** More filters for each side, beside its search. One without options is left out. */
+    scopes?: Partial<Record<Side, readonly Scope[]>>;
     /** Offers to give the picked rows the same as another one. */
     copyLabel?: string;
     /** Before anything is loaded, or after a switch: takes the place of both lists. */
@@ -114,6 +130,7 @@ const useNarrow = () => {
 };
 const NOTHING: readonly Item[] = [];
 const NONE: Rows = new Map();
+const NO_SCOPES: readonly Scope[] = [];
 const isFilter = (kind?: string): kind is Filter => kind === "group" || kind === "state" || Boolean(kind?.startsWith("scope-"));
 /** The values of the filter beside the search. */
 const groupsOf = (items: readonly Item[]) => [...new Set(items.flatMap((item) => item.places ?? [item.group ?? ""]))].filter(Boolean).sort((left, right) => left.localeCompare(right));
@@ -121,15 +138,21 @@ const groupsOf = (items: readonly Item[]) => [...new Set(items.flatMap((item) =>
 const MENU = 12;
 /** Names of roles in a cell. The count stands in front, because the end of a long list is cut off. */
 const FEW = 3;
-const byText = (left: string | number, right: string | number) => (typeof left === "number" && typeof right === "number" ? left - right : String(left).localeCompare(String(right)));
+/** Height of a row, for the empty part above when a list is drawn from further down. */
+const ROW = 34;
+// "2 roles" comes before "10 roles". Much faster than localeCompare, which counts with thousands of rows.
+const { compare } = new Intl.Collator(undefined, { numeric: true });
+const byText = (left: string | number, right: string | number) => (typeof left === "number" && typeof right === "number" ? left - right : compare(String(left), String(right)));
+const byName = (left: Item, right: Item) => compare(left.name, right.name) || compare(left.from ?? "", right.from ?? "") || compare(left.group ?? "", right.group ?? "");
+const byFirst = (left: Item, right: Item) => Number(right.isFirst ?? false) - Number(left.isFirst ?? false);
 
 /** The words of a search. All of them have to be somewhere in the row. */
 const wordsIn = (text: string) => text.toLocaleLowerCase().split(/\s+/).filter(Boolean);
 /** "14 roles: Account Auditor, Basic User, ...", with those that are searched for in front. */
-function counted(items: readonly Item[], one: string, search: string): string {
+function counted(items: readonly Item[], one: string, search: string, nameOf: (item: Item) => string = full): string {
     const query = wordsIn(search);
     const isHit = (item: Item) => query.some((word) => item.name.toLocaleLowerCase().includes(word));
-    const names = (query.length ? [...items].sort((left, right) => Number(isHit(right)) - Number(isHit(left))) : items).map((item) => item.name);
+    const names = (query.length ? [...items].sort((left, right) => Number(isHit(right)) - Number(isHit(left))) : items).map(nameOf);
     return `${names.length > FEW ? `${plural(names.length, one)}: ` : ""}${names.slice(0, 40).join(", ")}${names.length > 40 ? ", ..." : ""}`;
 }
 /** Shows where the search was found. */
@@ -147,12 +170,16 @@ export function Mirror(props: MirrorProps) {
     const isNarrow = useNarrow();
     const focusNext = useRef<string>();
     /** How many rows each side would have if all were drawn. */
-    const rowCount = useRef<Record<Side, number>>({ what: 0, who: 0 });
+    /** All rows of a list as they are on the page, drawn or not. */
+    const rowIds = useRef<Record<Side, readonly string[]>>({ what: [], who: [] });
     const panes = useRef<HTMLDivElement>(null);
     const headline = useRef<HTMLHeadingElement>(null);
 
     const allWho = useMemo(() => tabs.flatMap((one) => one.items), [tabs]);
     const isBlank = Boolean(blank);
+    const scopesOf = (of: Side) => scopes?.[of]?.filter((scope) => scope.options.length) ?? NO_SCOPES;
+    const filterOf = (of: Side, scope: Scope): Filter => `scope-${of}-${scope.id}`;
+    const scopeIds = (["what", "who"] as const).flatMap((of) => scopesOf(of).map((scope) => filterOf(of, scope)));
     const lists = useMemo((): Lists => {
         const isApart = rules.isApart ?? rules.isSwap;
         const byId = isApart && new Map(what.items.map((item) => [item.id, item]));
@@ -162,16 +189,17 @@ export function Mirror(props: MirrorProps) {
             tabs: tabs.map(({ id, items }) => ({ id, items: items.map((item) => item.id), groups: groupsOf(items) })),
             kinds: tree ? tree.kinds.map(([one]) => one) : [],
             states: tree ? Object.keys(tree.states) : [],
-            scopes: (["what", "who"] as const).filter((of) => scopes?.[of]),
+            scopes: scopeIds,
             canCopy: Boolean(copyLabel),
+            hasChanges: draft.size > 0,
             hasParts: (id, side, ids) => Boolean(parts) && ids.some((one) => (side === "what" ? wantedRow(saved, draft, id).has(one) : wantedRow(saved, draft, one).has(id))),
             isApart: byId && ((left, right) => isApart!(byId.get(left)!, byId.get(right)!)),
         };
         // Of the others only counts whether they are there, or what is in them.
-    }, [isBlank, what.items, tabs, rules, tree?.kinds, tree && Object.keys(tree.states).join(), Boolean(scopes?.what), Boolean(scopes?.who), copyLabel, Boolean(parts), saved, draft]);
+    }, [isBlank, what.items, tabs, rules, tree?.kinds, tree && Object.keys(tree.states).join(), scopeIds.join("\n"), copyLabel, Boolean(parts), saved, draft]);
     const screen = useMemo(() => fit(kept, lists), [kept, lists]);
     const send = (event: ScreenEvent) => setScreen((now) => step(now, event, lists));
-    const { side: lead, picked: pickedIds, find, group, kind, state, folded, sort, limit, active, open } = screen;
+    const { side: lead, picked: pickedIds, find, group, kind, state, folded, sort, limit, first, active, open } = screen;
     const menu = open?.type === "menu" ? open : undefined;
     const finder = open?.type === "finder" ? open.kind : undefined;
     const tab = tabs.find((one) => one.id === screen.tab) ?? tabs[0];
@@ -191,19 +219,19 @@ export function Mirror(props: MirrorProps) {
     const changed = useMemo(() => ({ what: new Set(changes.map((change) => change.whatId)), who: new Set(changes.map((change) => change.who.id)) }), [changes]);
 
     const source = (of: Side) => (of === "what" ? what.items : tab.items);
-    /** The scope that is chosen. One that is no longer offered could not be seen or taken back. */
-    const scopeOf = (of: Side) => {
-        const scope = scopes?.[of];
-        return scope?.options.some((option) => option.id === scope.value) ? scope : undefined;
-    };
-    const nameOf = useMemo(() => new Map(what.items.map((item) => [item.id, item.name])), [what.items]);
+    /** The scopes where something is chosen. What is no longer offered could not be seen or taken back. */
+    const isSet = (scope: Scope) => scope.options.some((option) => option.id === scope.value);
+    const setScopes = (of: Side) => scopesOf(of).filter(isSet);
+    const byId = useMemo(() => new Map(what.items.map((item, index) => [item.id, { item, index }])), [what.items]);
+    /** In the order of the list. Goes by the row, because the list can hold thousands. */
+    const whatIn = (row: Row) => [...row.keys()].flatMap((id) => byId.get(id) ?? []).sort((left, right) => left.index - right.index).map(({ item }) => item);
     /** Everything that a row shows, for the search. By what is saved, so that a tick never hides its own row. */
     const texts = useMemo(() => new Map<string, string>(), [what.items, tab, saved]);
     const textOf = (of: Side, item: Item) => {
         let text = texts.get(dom(of, item.id));
         if (text === undefined) {
-            const cells = of === "who" ? [...tab.columns.map((column) => column.value(item)).filter((value) => typeof value === "string"), ...[...rowOf(saved, item.id).keys()].map((id) => nameOf.get(id) ?? "")] : [];
-            text = [item.name, item.group, item.mark, item.hint, ...(item.places ?? []), ...cells].join("\n").toLocaleLowerCase();
+            const cells = of === "who" ? [...tab.columns.map((column) => column.value(item)).filter((value) => typeof value === "string"), ...whatIn(rowOf(saved, item.id)).map(full)] : [];
+            text = [item.name, item.from, item.group, item.mark, item.hint, ...(item.places ?? []), ...cells].join("\n").toLocaleLowerCase();
             texts.set(dom(of, item.id), text);
         }
         return text;
@@ -212,13 +240,13 @@ export function Mirror(props: MirrorProps) {
         const placeNames = tree && new Set(tree.places.map((place) => place.name));
         const seen = (of: Side) => {
             const query = wordsIn(find[of]);
-            const scope = scopeOf(of);
+            const set = setScopes(of);
             return source(of).filter((item) => {
                 if (query.length) {
                     const text = textOf(of, item);
                     if (!query.every((word) => text.includes(word))) return false;
                 }
-                if (scope && !scope.has(item)) return false;
+                if (!set.every((scope) => scope.has(item))) return false;
                 if (of === "what") return true;
                 // What has no place in the tree can't be ticked by "all shown" either.
                 if (placeNames && !item.places?.some((place) => placeNames.has(place))) return false;
@@ -226,9 +254,20 @@ export function Mirror(props: MirrorProps) {
                 return (!kind || item.one === kind) && (!state || !tree || tree.states[state](item, picked));
             });
         };
-        return { what: seen("what"), who: seen("who") };
-    }, [what.items, tab, find, group, kind, state, lead, picked, tree, scopes, texts]);
-    const isFiltered = (of: Side) => Boolean(find[of].trim() || scopeOf(of) || (of === "who" && (group || kind || state)));
+        const list = { what: seen("what"), who: seen("who") };
+        // The lists to pick from. The other one is sorted with its ticks. All go by what is saved, so that a tick moves no row.
+        for (const of of ["what", "who"] as const) {
+            if (!isChoice(of, lead)) continue;
+            const columns = choiceColumns(of);
+            const by = columns.find((column) => column.header === sort[of].header) ?? columns[0];
+            const values = new Map(list[of].map((item) => [item, by.by?.(item) ?? by.value(item, true)]));
+            const turn = sort[of].isDown ? -1 : 1;
+            list[of].sort((left, right) => byFirst(left, right) || byText(values.get(left)!, values.get(right)!) * turn || byName(left, right));
+        }
+        return list;
+        // choiceColumns only depends on these.
+    }, [what.items, tab, find, group, kind, state, lead, picked, tree, scopes, texts, sort, had, words]);
+    const isFiltered = (of: Side) => Boolean(find[of].trim() || setScopes(of).length || (of === "who" && (group || kind || state)));
 
     const say = (text: string) => setSpoken((now) => (now === text ? `${text}\u00a0` : text));
 
@@ -240,6 +279,12 @@ export function Mirror(props: MirrorProps) {
         const id = focusNext.current ?? (isLost() && focused.current?.isConnected === false ? focused.current.id : undefined);
         focusNext.current = undefined;
         if (id === undefined) return;
+        const of = id.startsWith("who-") ? "who" : "what";
+        const at = document.getElementById(id) ? -1 : rowIds.current[of].indexOf(id);
+        if (at >= 0) {
+            focusNext.current = id;
+            return send({ type: "reached", side: of, at, fromTop: !isChoice(of, lead) || Boolean(tree && of === "who") });
+        }
         // The button of a menu goes with its tick. Then the tick itself is next.
         const next = document.getElementById(id) ?? document.getElementById(id.replace(/^u-/, "")) ?? panes.current?.querySelector<HTMLElement>(`#${lead ? other(lead) : "what"}-rows [tabindex="0"]`) ?? headline.current;
         next?.focus({ preventScroll: true });
@@ -253,19 +298,21 @@ export function Mirror(props: MirrorProps) {
     }, [open]);
 
     /* ---- picking ---- */
-    // Another question: the other side starts at the top.
+    // Another question or another tab starts at the top.
     useLayoutEffect(() => {
         if (lead) panes.current?.querySelector(`#${other(lead)}-rows`)?.scrollTo?.(0, 0);
     }, [lead]);
+    useLayoutEffect(() => {
+        if (lead !== "who") panes.current?.querySelector("#who-rows")?.scrollTo?.(0, 0);
+    }, [tab.id]);
     const restart = () => {
         const id = lead === "what" ? dom("what", picked[0].id) : active.what;
         send({ type: "restarted" });
-        focusNext.current = shown.what.length ? stopOf(shown.what.slice(0, limit.what).map((item) => dom("what", item.id)), id) : "what-find";
+        focusNext.current = shown.what.length ? stopOf(shown.what.map((item) => dom("what", item.id)), id) : "what-find";
     };
     const show = (of: Side, item: Item, tabOf?: string) => {
         // Nothing may hide the row that was asked for.
-        const scope = scopeOf(of);
-        if (scope && !scope.has(item)) scope.onPick("");
+        for (const scope of setScopes(of)) if (!scope.has(item)) scope.onPick("");
         send({ type: "asked", side: of, ids: [item.id], tab: tabOf });
         focusNext.current = dom(of, item.id);
     };
@@ -292,12 +339,12 @@ export function Mirror(props: MirrorProps) {
         const list = fitting.map(factFor);
         if (lead === "what" && tree) return list;
         const own = columnsOf(other(lead));
-        const by = own.find((column) => column.header === sort.header);
-        const value = (by ?? own[0]).sortBy;
-        const isDown = Boolean(by) && sort.isDown;
+        const { header, isDown } = sort[other(lead)];
+        const value = (own.find((column) => column.header === header) ?? own[0]).sortBy;
         const query = wordsIn(find[other(lead)]);
         const isNamed = (fact: Fact) => query.every((word) => fact.item.name.toLocaleLowerCase().includes(word));
-        return list.sort((left, right) => Number(right.item.isFirst ?? false) - Number(left.item.isFirst ?? false) || (query.length ? Number(isNamed(right)) - Number(isNamed(left)) : 0) || byText(value(left), value(right)) * (isDown ? -1 : 1) || left.item.name.localeCompare(right.item.name));
+        const values = new Map(list.map((fact) => [fact, value(fact)]));
+        return list.sort((left, right) => byFirst(left.item, right.item) || (query.length ? Number(isNamed(right)) - Number(isNamed(left)) : 0) || byText(values.get(left)!, values.get(right)!) * (isDown ? -1 : 1) || byName(left.item, right.item));
         // columnsOf only depends on these.
     }, [saved, draft, picked, lead, shown, sort, isNarrow, tab, rules, words]);
 
@@ -308,11 +355,21 @@ export function Mirror(props: MirrorProps) {
             // What it has now of those that take each other's place.
             if (rules.isSwap) return what.items.filter((item) => rowOf(saved, fact.item.id).has(item.id) && picked.some((one) => rules.isSwap!(item, one))).map((item) => item.name).join(", ");
             const row = wantedRow(saved, isSaved ? NONE : draft, fact.item.id);
-            return counted(what.items.filter((item) => row.has(item.id) && (tree || !ids.has(item.id))), what.one, find.who);
+            // What everybody has says nothing, so the rare ones go first. The business unit only where it is another one.
+            const rare = whatIn(row).filter((item) => tree || !ids.has(item.id)).sort((left, right) => (had.get(left.id)?.length ?? 0) - (had.get(right.id)?.length ?? 0));
+            return counted(rare, what.one, find.who, (item) => (item.from === fact.item.group ? item.name : full(item)));
         }
         return counted(((isSaved ? had : have).get(fact.item.id) ?? []).filter((item) => !ids.has(item.id) && (tree || item.one === tab.one)), tab.one, find.what);
     }
 
+    interface Choice {
+        header: string;
+        width: string;
+        /** As it will be, or as it is saved. */
+        value: (item: Item, isSaved?: boolean) => string;
+        /** What it is sorted by, if that is not the text. */
+        by?: (item: Item) => number;
+    }
     interface Drawn {
         header: string;
         width?: string;
@@ -325,6 +382,7 @@ export function Mirror(props: MirrorProps) {
         const name: Drawn = { header: tree && of === "who" ? "Name" : capital(of === "who" ? tab.one : what.one), sortBy: (fact) => fact.item.name };
         const also: Drawn[] = isNarrow || !words.also[of] ? [] : [{ header: words.also[of], width: of === "who" ? "22%" : "27%", className: "also", sortBy: (fact) => alsoOf(fact, true), text: (fact) => alsoOf(fact) }];
         const from: Drawn[] = parts ? [{ header: parts.headers[of], width: of === "who" ? "172px" : "200px", isParts: true, sortBy: (fact) => partText(fact.before) }] : [];
+        const unit: Drawn[] = of === "what" && what.from ? [{ header: what.from, width: "170px", sortBy: (fact) => fact.item.from ?? "", text: (fact) => fact.item.from ?? "" }] : [];
         const own: Drawn[] =
             of === "who"
                 ? tab.columns.filter((column) => !(isNarrow && column.isOptional)).map((column) => ({ header: column.header, width: column.width, sortBy: (fact) => column.value(fact.item), text: (fact) => { const value = column.value(fact.item); return typeof value === "number" ? value.toLocaleString() : value; }, className: tab.items.length && typeof column.value(tab.items[0]) === "number" ? "num" : undefined }))
@@ -332,9 +390,23 @@ export function Mirror(props: MirrorProps) {
                   ? []
                   : [{ header: tab.label, width: "88px", className: "num", sortBy: (fact) => countIn(had, fact.item), text: (fact) => countIn(have, fact.item).toLocaleString() }];
         // In the tree the kind of a row says more than anything else.
-        return tree ? [name, ...own.slice(0, 1), ...also, ...own.slice(1)] : [name, ...also, ...own, ...from];
+        return tree && of === "who" ? [name, ...own.slice(0, 1), ...also, ...own.slice(1)] : [name, ...unit, ...also, ...own, ...from];
     }
-    // A function, because the rows are sorted by it further up.
+    /** Those of the list to pick from. A function, because the rows are sorted by them further up. */
+    function choiceColumns(of: Side): Choice[] {
+        const groupName = of === "who" ? (tree?.groupName ?? tab.groupName) : undefined;
+        const holds = (item: Item, isSaved = false) => {
+            const rows = isSaved ? NONE : draft;
+            if (of === "who") return words.holds?.(item, wantedRow(saved, rows, item.id)) ?? plural(wantedRow(saved, rows, item.id).size, what.one);
+            return tally((isSaved ? had : have).get(item.id) ?? [], { countsOnly: true }).replace(" and ", ", ") || words.nobody;
+        };
+        return [
+            { header: tree && of === "who" ? "Name" : capital(of === "who" ? tab.one : what.one), width: "minmax(0, 1fr)", value: (item) => item.name },
+            ...(groupName ? [{ header: groupName, width: "minmax(0, 32%)", value: (item: Item) => item.group ?? "" }] : []),
+            of === "what" && what.from ? { header: what.from, width: "minmax(0, 42%)", value: (item) => item.from ?? "" } : { header: words.counts[of], width: groupName ? "minmax(0, 27%)" : "minmax(0, 42%)", value: holds, by: of === "what" ? (item) => had.get(item.id)?.length ?? 0 : words.holds ? undefined : (item) => rowOf(saved, item.id).size },
+        ];
+    }
+    // A function too.
     function countIn(all: ReadonlyMap<string, Item[]>, item: Item) {
         return (all.get(item.id) ?? []).filter((one) => one.one === tab.one).length;
     }
@@ -351,7 +423,7 @@ export function Mirror(props: MirrorProps) {
         onDraft(next);
         const now = factOf(saved, next, picked, lead, fact.item);
         const count = countChanges(rules, changesOf(saved, next, allWho));
-        say(`${fact.item.name}: ${wordOf(now).text || (now.on ? "ticked, no change" : "not ticked, no change")}. ${plural(count, "change")} to review.`);
+        say(`${full(fact.item)}: ${wordOf(now).text || (now.on ? "ticked, no change" : "not ticked, no change")}. ${plural(count, "change")} to review.`);
     };
     const changeAll = (list: readonly Fact[]) => {
         const isFull = list.every((fact) => fact.on === picked.length);
@@ -380,9 +452,13 @@ export function Mirror(props: MirrorProps) {
         return { side: lead, picked, facts: list.map((item) => factOf(saved, draft, picked, lead, item)), changes: changes.filter((one) => ids.has(lead === "what" ? one.whatId : one.who.id)) };
     }, [lead, picked, saved, draft, changes, allWho, what.items]);
 
-    const sentence = useMemo((): ReactNode => {
+    /**
+     * The headline is always equally high, so that no tick moves the lists. What does not fit says numbers for names. If that is still
+     * too long, it has two small lines from then on, until something else is picked.
+     */
+    const sentenceOf = (isShort: boolean): ReactNode => {
         if (!said || !lead) return words.start.title;
-        const special = words.title?.(said);
+        const special = words.title?.(said, isShort);
         if (special) return special;
         const one = picked[0].one;
         const [plus, less] = [said.facts.filter((fact) => fact.plus), said.facts.filter((fact) => fact.less)];
@@ -390,24 +466,28 @@ export function Mirror(props: MirrorProps) {
         const touched = picked.filter((_, index) => said.facts.some((fact) => Boolean(fact.wanted[index]) !== Boolean(fact.before[index]))).length;
         const isPart = picked.length > 1 && touched > 0 && touched < picked.length;
         const isUneven = picked.length > 1 && plus.length > 0 && less.length > 0 && picked.some((_, index) => plus.some((fact) => fact.wanted[index] && !fact.before[index]) !== less.some((fact) => fact.before[index] && !fact.wanted[index]));
-        const subject = picked.length === 1 ? picked[0].name : isPart && !isUneven ? `${touched} of ${plural(picked.length, one)}` : plural(picked.length, one);
+        const subject = picked.length === 1 ? <span>{full(picked[0])}</span> : isPart && !isUneven ? `${touched} of ${plural(picked.length, one)}` : plural(picked.length, one);
         const sum = (list: Fact[], key: "plus" | "less") => list.reduce((all, fact) => all + fact[key], 0);
         if (isUneven)
             return (
                 <>
-                    {subject}: <ins>{sum(plus, "plus")} added</ins>, <del>{sum(less, "less")} removed</del>
+                    {subject}
+                    <span>
+                        : <ins>{sum(plus, "plus")} added</ins>, <del>{sum(less, "less")} removed</del>
+                    </span>
                 </>
             );
         const verb = picked.length > 1 && !(isPart && touched === 1) ? 1 : 0;
-        const names = (list: Fact[], isMore: boolean) => tally(list.map((fact) => fact.item), { more: isMore && lead === "what" && said.facts.some((fact) => fact.was) ? "more " : "" });
+        const names = (list: Fact[], isMore: boolean) => tally(list.map((fact) => fact.item), { countsOnly: isShort, more: isMore && lead === "what" && said.facts.some((fact) => fact.was) ? "more " : "" });
         const phrases: ReactNode[] = [];
         if (plus.length) phrases.push(<>{words.plus[lead][verb]} <ins>{names(plus, true)}</ins></>);
         if (less.length && words.less[lead][verb]) phrases.push(<>{words.less[lead][verb]} <del>{names(less, false)}</del></>);
         if (moved.length) phrases.push(<>{verb ? "change" : "changes"} the business unit for <ins>{names(moved, false)}</ins></>);
-        if (!phrases.length) return `${subject} ${words.idle(said)}`;
+        if (!phrases.length) return <>{subject}<span> {words.idle(said)}</span></>;
         return (
             <>
-                {subject}{" "}
+                {subject}
+                <span> </span>
                 {phrases.map((phrase, index) => (
                     <span key={index}>
                         {index > 0 && (index === phrases.length - 1 ? " and " : ", ")}
@@ -416,9 +496,39 @@ export function Mirror(props: MirrorProps) {
                 ))}
             </>
         );
-    }, [said, words]);
+    };
+    const sentence = useMemo(() => ({ long: sentenceOf(false), short: sentenceOf(true) }), [said, words]);
+    const [width, setWidth] = useState(0);
+    // Also the text itself: its font can arrive late, and somebody can have set wider spacing.
+    const [, setTextWidth] = useState(0);
+    useEffect(() => {
+        const line = headline.current;
+        if (!line || typeof ResizeObserver === "undefined") return;
+        const observer = new ResizeObserver((entries) => {
+            for (const { target, contentRect } of entries) (target === line ? setWidth : setTextWidth)(Math.round(contentRect.width));
+        });
+        observer.observe(line);
+        observer.observe(line.firstElementChild!);
+        return () => observer.disconnect();
+    }, [isBlank]);
+    // Tried from the longest on, before anything is painted: 0 all names, 1 numbers, 2 two lines.
+    const subject = `${lead ?? ""} ${pickedIds.join()} ${width}`;
+    const [fitted, setFitted] = useState<{ sentence?: object; subject?: string; level: number }>({ level: 0 });
+    const level = fitted.subject === subject && fitted.level === 2 ? 2 : fitted.sentence === sentence && fitted.subject === subject ? fitted.level : 0;
+    useLayoutEffect(() => {
+        const line = headline.current;
+        if (line && level < 2 && line.scrollWidth > line.clientWidth + 1) setFitted({ sentence, subject, level: level + 1 });
+    });
     const detail = said ? words.detail(said) : { text: words.start.text };
-    const elsewhere = total - (said ? countChanges(rules, [...said.changes]) : 0);
+    // Where a whole row counts as one change, the rest of it is none that waits.
+    const waiting = useMemo(() => {
+        if (!said) return changes;
+        const own = new Set(said.changes);
+        const rows = new Set(rules.count && said.changes.map((change) => change.who));
+        return changes.filter((change) => !own.has(change) && !rows.has(change.who));
+    }, [changes, said, rules]);
+    const elsewhere = countChanges(rules, waiting);
+    const elsewhereLoss = waiting.length ? words.loss?.(waiting) : undefined;
     const isReady = total > 0 && !problem;
 
     // The picked rows and their sentence, once they are on screen.
@@ -430,10 +540,10 @@ export function Mirror(props: MirrorProps) {
     }, [lead, pickedIds, facts.length]);
 
     /* ---- drawing ---- */
-    /** What is drawn of the rows. Also counts them, so that the list grows to its last one. */
-    const cut = <T,>(of: Side, rows: readonly T[]) => {
-        rowCount.current[of] = rows.length;
-        return rows.slice(0, limit[of]);
+    /** What is drawn of the rows. */
+    const cut = <T,>(of: Side, rows: readonly T[], idOf: (row: T) => string) => {
+        rowIds.current[of] = rows.map(idOf);
+        return rows.slice(first[of], first[of] + limit[of]);
     };
     const seg = (options: readonly (readonly [string, string])[], value: string, onPick: (id: string) => void, prefix: string) => (
         <div className="seg" role="radiogroup" aria-label="Show" onKeyDown={arrows}>
@@ -448,10 +558,10 @@ export function Mirror(props: MirrorProps) {
     const choices = (filter: Filter): { value: string; options: { id: string; name: string }[]; onPick: (id: string) => void } => {
         if (filter === "group") return { value: group, options: [{ id: "", name: tab.filter ?? "All" }, ...groupsOf(tab.items).map((name) => ({ id: name, name }))], onPick: (value) => send({ type: "filtered", by: "group", value }) };
         if (filter === "state") return { value: state, options: [{ id: "", name: "Any state" }, ...Object.keys(tree?.states ?? {}).map((name) => ({ id: name, name }))], onPick: (value) => send({ type: "filtered", by: "state", value }) };
-        const of = filter === "scope-what" ? "what" : "who";
-        const { label, options, onPick } = scopes![of]!;
+        const scope = (["what", "who"] as const).flatMap((of) => scopesOf(of).filter((one) => filterOf(of, one) === filter))[0];
+        const { label, options, onPick } = scope;
         return {
-            value: scopeOf(of)?.value ?? "",
+            value: isSet(scope) ? scope.value : "",
             options: [{ id: "", name: label }, ...options],
             onPick: (value) => {
                 onPick(value);
@@ -464,7 +574,7 @@ export function Mirror(props: MirrorProps) {
         const isLong = options.length > MENU;
         const label = options.find((option) => option.id === value)?.name ?? options[0].name;
         return (
-            <button type="button" className={`unitpick${value ? " set" : ""}`} id={`pick-${filter}`} aria-haspopup={isLong ? "dialog" : "menu"} aria-expanded={isLong ? undefined : menu?.kind === filter} aria-label={`Filter: ${label}`} onClick={() => send(menu?.kind === filter ? { type: "closed" } : { type: "opened", open: isLong ? { type: "finder", kind: filter } : { type: "menu", from: `pick-${filter}`, kind: filter } })}>
+            <button key={filter} type="button" className={`unitpick${value ? " set" : ""}`} id={`pick-${filter}`} aria-haspopup={isLong ? "dialog" : "menu"} aria-expanded={isLong ? undefined : menu?.kind === filter} aria-label={`Filter: ${label}`} onClick={() => send(menu?.kind === filter ? { type: "closed" } : { type: "opened", open: isLong ? { type: "finder", kind: filter } : { type: "menu", from: `pick-${filter}`, kind: filter } })}>
                 <span>{label}</span>
                 <Icon name="caret-down" />
             </button>
@@ -472,130 +582,156 @@ export function Mirror(props: MirrorProps) {
     };
 
     const pane = (of: Side) => {
-        const isAsking = !lead && of === "who";
-        const role = lead ? (lead === of ? "lead" : "answer") : isAsking ? "wait" : "answer";
+        // At first the roles are the sheet to start on, and the other list is there too.
+        const role = (lead ? lead === of : of === "who") ? "lead" : "answer";
         const one = of === "what" ? what.one : tab.one;
-        const label = of === "what" ? what.label : tab.label;
+        const title = label(of);
         return (
             <section className={`pane ${role}`} id={of} key={of}>
                 <div className="head">
                     {of === "what" ? (
-                        <h3 id="what-title">{label}</h3>
+                        <h3 id="what-title">{title}</h3>
                     ) : (
                         <>
-                            {!(isAsking && tree) &&
-                                (tree
-                                    ? seg([["", "All"], ...tree.kinds], kind, (value) => send({ type: "filtered", by: "kind", value }), "type-")
-                                    : seg(tabs.map((each) => [each.id, each.label] as const), tab.id, (id) => send({ type: "switched", tab: id }), "tab-"))}
+                            {tree
+                                ? seg([["", "All"], ...tree.kinds], kind, (value) => send({ type: "filtered", by: "kind", value }), "type-")
+                                : seg(tabs.map((each) => [each.id, each.label] as const), tab.id, (id) => send({ type: "switched", tab: id }), "tab-")}
                             <h3 className="sr-only" id="who-title">
-                                {label}
+                                {title}
                             </h3>
                         </>
                     )}
                 </div>
-                {!isAsking && (
-                    <div className="tools">
-                        <label className="find">
-                            <Icon name="magnifying-glass" />
-                            <span className="sr-only">Search {label.toLowerCase()}</span>
-                            <input
-                                id={`${of}-find`}
-                                type="search"
-                                autoComplete="off"
-                                placeholder={of === "who" && tree ? `Search names, tables, roles` : `Search ${plural(source(of).length, one)}`}
-                                value={find[of]}
-                                onChange={(event) => send({ type: "searched", side: of, text: event.target.value })}
-                            />
-                        </label>
-                        {scopes?.[of] && drop(`scope-${of}`)}
-                        {of === "who" && tab.filter && drop("group")}
-                        {of === "who" && tree && lead === "what" && drop("state")}
-                    </div>
-                )}
+                <div className="tools">
+                    <label className="find">
+                        <Icon name="magnifying-glass" />
+                        <span className="sr-only">Search {title.toLowerCase()}</span>
+                        <input
+                            id={`${of}-find`}
+                            type="search"
+                            autoComplete="off"
+                            placeholder={of === "who" && tree ? `Search names, tables, roles` : `Search ${plural(source(of).length, one)}`}
+                            value={find[of]}
+                            onChange={(event) => send({ type: "searched", side: of, text: event.target.value })}
+                        />
+                    </label>
+                    {scopesOf(of).map((scope) => drop(filterOf(of, scope)))}
+                    {of === "who" && tab.filter && drop("group")}
+                    {of === "who" && tree && lead === "what" && drop("state")}
+                </div>
                 <div className="rows" id={`${of}-rows`} onScroll={grow(of)}>
-                    {isAsking ? (
-                        <div className="first">
-                            <p>{words.start.empty}</p>
-                            <button type="button" className="btn" id="lookup" onClick={() => send({ type: "opened", open: { type: "finder", kind: "who" } })}>
-                                <Icon name="magnifying-glass" />
-                                {words.start.lookUp}
-                            </button>
-                        </div>
-                    ) : lead && lead !== of ? (
+                    {!isChoice(of, lead) ? (
                         of === "who" && tree ? drawTree() : drawTable(of)
                     ) : (
                         drawChoices(of)
                     )}
                 </div>
-                {!isAsking && (
-                    <p className="tip" id={`${of}-tip`}>
-                        {(lead ?? "what") === of ? "Ctrl or Shift selects several" : `Space ticks. The arrow or Enter ${of === "who" ? `shows all ${many(what.one)} of that` : "goes to that"} ${one}.`}
-                    </p>
-                )}
+                <p className="tip" id={`${of}-tip`}>
+                    {isChoice(of, lead) ? (
+                        "Ctrl or Shift selects several"
+                    ) : hiddenOn ? (
+                        <>
+                            {hiddenOn.toLocaleString()} more with a tick {hiddenOn === 1 ? "is" : "are"} hidden by the filters. {clearButton(of, "Show all")}
+                        </>
+                    ) : (
+                        `Space ticks. The arrow or Enter ${of === "who" ? `shows all ${many(what.one)} of that` : "goes to that"} ${one}.`
+                    )}
+                </p>
             </section>
         );
     };
 
     const grow = (of: Side) => (event: { currentTarget: HTMLElement }) => {
         const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
-        if (scrollTop + 2 * clientHeight > scrollHeight) send({ type: "grown", side: of, total: rowCount.current[of] });
+        const total = rowIds.current[of].length;
+        if (scrollTop + 2 * clientHeight > scrollHeight) send({ type: "grown", side: of, total });
+        // Far into the empty part above, the rows of that place are drawn. Close to it, some more.
+        const above = first[of] * ROW;
+        if (scrollTop + clientHeight < above) {
+            const at = Math.floor((scrollTop + clientHeight / 2) / ROW);
+            // The keyboard goes along, because the row that had it is no longer drawn.
+            if (event.currentTarget.contains(document.activeElement)) {
+                focusNext.current = rowIds.current[of][at];
+                send({ type: "moved", side: of, to: focusNext.current });
+            }
+            send({ type: "reached", side: of, at });
+        } else if (scrollTop - 2 * clientHeight < above) send({ type: "grown", side: of, total, isUp: true });
     };
 
+    const clearButton = (of: Side, text: string) => (
+        <button
+            type="button"
+            className="link"
+            id={`clear-${of}`}
+            onClick={() => {
+                send({ type: "cleared", side: of });
+                for (const scope of setScopes(of)) scope.onPick("");
+                focusNext.current = `${of}-find`;
+            }}
+        >
+            {text}
+        </button>
+    );
+    /** Ticks that the filters hide. Without them the list would look as if there were no more. */
+    const hiddenOn = (() => {
+        if (!said || !lead || !isFiltered(other(lead))) return 0;
+        const seen = new Set(shown[other(lead)]);
+        const list = new Set(source(other(lead)));
+        return said.facts.filter((fact) => (fact.on || fact.less) && list.has(fact.item) && !seen.has(fact.item)).length;
+    })();
     const nothing = (of: Side) => (
         <p className="none">
             {source(of).length ? "Nothing matches. " : "There are none. "}
-            {isFiltered(of) && (
-                <button
-                    type="button"
-                    className="link"
-                    id="clear"
-                    onClick={() => {
-                        send({ type: "cleared", side: of });
-                        scopeOf(of)?.onPick("");
-                        focusNext.current = `${of}-find`;
-                    }}
-                >
-                    Clear filters
-                </button>
-            )}
+            {isFiltered(of) && clearButton(of, "Clear filters")}
         </p>
     );
 
     function drawChoices(of: Side) {
         const list = shown[of];
         if (!list.length) return nothing(of);
-        const drawn = cut(of, list);
+        const drawn = cut(of, list, (item) => dom(of, item.id));
         const stop = stopOf(drawn.map((item) => dom(of, item.id)), active[of], dom(of, (list.find((item) => picked.includes(item)) ?? list[0]).id));
+        const [, ...columns] = choiceColumns(of);
         return (
-            <div role="listbox" aria-multiselectable="true" aria-labelledby={`${of}-title`} id={`${of}-list`}>
-                {drawn.map((item, index) => {
-                    const note = of === "who" ? (words.holds?.(item, wantedRow(saved, draft, item.id)) ?? (plural(wantedRow(saved, draft, item.id).size, what.one))) : tally(have.get(item.id) ?? [], { countsOnly: true }).replace(" and ", ", ") || words.nobody;
-                    return (
-                        <div key={item.id} className="opt" role="option" id={dom(of, item.id)} aria-selected={picked.includes(item)} aria-posinset={index + 1} aria-setsize={list.length} tabIndex={dom(of, item.id) === stop ? 0 : -1}>
+            <div className="choices" style={{ "--columns": choiceColumns(of).map((column) => column.width).join(" ") } as CSSProperties}>
+                <div className="heads" role="group" aria-label={`Sort ${label(of).toLowerCase()}`}>
+                    {choiceColumns(of).map((column, index) => sorter(of, column.header, index, sortedOf(of, choiceColumns(of)) === index))}
+                </div>
+                <div role="listbox" aria-multiselectable="true" aria-labelledby={`${of}-title`} id={`${of}-list`} style={{ paddingTop: first[of] * ROW }}>
+                    {drawn.map((item, index) => (
+                        <div key={item.id} className={`opt${index && item.from && drawn[index - 1].name === item.name ? " same" : ""}`} role="option" id={dom(of, item.id)} aria-selected={picked.includes(item)} aria-posinset={first[of] + index + 1} aria-setsize={list.length} tabIndex={dom(of, item.id) === stop ? 0 : -1}>
                             <span>
                                 <Marked text={item.name} search={find[of]} />
-                            </span>
-                            {changed[of].has(item.id) && (
-                                <>
-                                    <i />
-                                    <span className="sr-only">, has changes</span>
-                                </>
-                            )}
-                            <small>
-                                {(item.mark ?? item.hint) && (
+                                {(item.mark ?? item.hint) && <small className={item.mark ? "bad" : undefined}> {item.mark ?? item.hint}</small>}
+                                {changed[of].has(item.id) && (
                                     <>
-                                        <span className={item.mark ? "bad" : undefined}>{item.mark ?? item.hint}</span>,{" "}
+                                        <i />
+                                        <span className="sr-only">, has changes</span>
                                     </>
                                 )}
-                                {note}
-                            </small>
+                            </span>
+                            {columns.map((column) => (
+                                <small key={column.header} className={column.header === what.from ? "unit" : undefined}>
+                                    <span className="sr-only">, </span>
+                                    <Marked text={column.value(item)} search={find[of]} />
+                                </small>
+                            ))}
                         </div>
-                    );
-                })}
+                    ))}
+                </div>
             </div>
         );
     }
 
+    const label = (of: Side) => (of === "what" ? what.label : tab.label);
+    /** Which column a list is sorted by. One that is gone from a smaller window counts as the name. */
+    const sortedOf = (of: Side, columns: readonly { header: string }[]) => Math.max(0, columns.findIndex((column) => column.header === sort[of].header));
+    const sorter = (of: Side, header: string, index: number, isSorted: boolean) => (
+        <button key={header} type="button" className="sorter" id={`h-${of}-${index}`} data-sort={index ? header : ""} aria-label={isChoice(of, lead) ? `Sort by ${header.toLowerCase()}${isSorted ? `, sorted ${sort[of].isDown ? "descending" : "ascending"}` : ""}` : undefined}>
+            <span>{header}</span>
+            {isSorted && <Icon name={sort[of].isDown ? "caret-down" : "caret-up"} />}
+        </button>
+    );
     const tickCell = (fact: Fact, id: string, isStop: boolean) => {
         const word = wordOf(fact);
         return (
@@ -607,7 +743,8 @@ export function Mirror(props: MirrorProps) {
                 <span>
                     <b>
                         <Marked text={fact.item.name} search={find[other(lead!)]} />
-                    </b>{" "}
+                    </b>
+                    {fact.item.from && <span className="sr-only">, {fact.item.from}</span>}{" "}
                     <em className={word.isLoss ? "bad" : undefined}>{word.text}</em>
                 </span>
             </button>
@@ -635,7 +772,7 @@ export function Mirror(props: MirrorProps) {
         );
     };
     const turnCell = (of: Side, item: Item, id: string) => {
-        const label = of === "who" ? `Show all ${many(what.one)} of ${item.name}` : `Go to ${item.name}`;
+        const label = of === "who" ? `Show all ${many(what.one)} of ${item.name}` : `Go to ${full(item)}`;
         return (
             <td role="gridcell">
                 <button type="button" className="turn" id={`t-${id}`} tabIndex={-1} aria-label={label} title={label}>
@@ -645,32 +782,22 @@ export function Mirror(props: MirrorProps) {
         );
     };
     const tone = (fact: Fact) => (fact.plus || (fact.isMoved && !fact.less) ? "plus" : fact.less ? "less" : "");
-    const heads = (list: Drawn[], first?: ReactNode) => {
-        const sorted = Math.max(0, list.findIndex((column) => column.header === sort.header));
-        const isDown = list[sorted].header === sort.header || (!sorted && !sort.header) ? sort.isDown : false;
+    const heads = (of: Side, list: Drawn[], first?: ReactNode) => {
+        const sorted = sortedOf(of, list);
         return (
-        <thead>
-            <tr role="row">
-                {list.map((column, index) => (
-                    <th role="columnheader" scope="col" key={column.header} className={column.className} aria-sort={first !== undefined ? undefined : sorted === index ? (isDown ? "descending" : "ascending") : "none"}>
-                        {first !== undefined ? (
-                            <>
-                                <span>{column.header}</span>
-                                {index === 0 && first}
-                            </>
-                        ) : (
-                            <button type="button" id={`h-${index}`} data-sort={index ? column.header : ""}>
-                                {column.header}
-                                {sorted === index && <Icon name={isDown ? "caret-down" : "caret-up"} />}
-                            </button>
-                        )}
+            <thead>
+                <tr role="row">
+                    {list.map((column, index) => (
+                        <th role="columnheader" scope="col" key={column.header} className={column.className} aria-sort={sorted === index ? (sort[of].isDown ? "descending" : "ascending") : "none"}>
+                            {sorter(of, column.header, index, sorted === index)}
+                            {index === 0 && first}
+                        </th>
+                    ))}
+                    <th role="columnheader">
+                        <span className="sr-only">Other way round</span>
                     </th>
-                ))}
-                <th role="columnheader">
-                    <span className="sr-only">Other way round</span>
-                </th>
-            </tr>
-        </thead>
+                </tr>
+            </thead>
         );
     };
     const widths = (list: Drawn[]) => (
@@ -681,7 +808,9 @@ export function Mirror(props: MirrorProps) {
             <col style={{ width: "44px" }} />
         </colgroup>
     );
-    const bulk = (list: readonly Fact[], id: string) => (
+    const bulk = (list: readonly Fact[], id: string) =>
+        // Nobody wants the same role from every business unit.
+        new Set(list.map((fact) => fact.item.name)).size < list.length && list.some((fact) => fact.item.from) ? undefined : (
         <button type="button" className="link" id={`bulk-${id}`} onClick={() => changeAll(list)}>
             {list.every((fact) => fact.on === picked.length) ? "Untick" : "Tick"} all {list.length.toLocaleString()} shown
         </button>
@@ -691,18 +820,20 @@ export function Mirror(props: MirrorProps) {
         if (!facts.length) return nothing(of);
         const columns = columnsOf(of);
         const groups = new Map<string, Fact[]>();
-        for (const fact of [...facts].sort((left, right) => Number(right.was) - Number(left.was))) {
-            const title = words.groups[lead!](fact);
+        const near = new Map(facts.map((fact) => [fact, fact.was ? undefined : words.near?.(fact.item, { side: lead!, picked })]));
+        for (const fact of [...facts].sort((left, right) => Number(right.was) - Number(left.was) || Number(Boolean(near.get(right))) - Number(Boolean(near.get(left))))) {
+            const unit = near.get(fact);
+            const title = words.groups[lead!](fact) + (unit === undefined ? "" : `, ${unit || words.others}`);
             const own = groups.get(title);
             if (own) own.push(fact);
             else groups.set(title, [fact]);
         }
-        const stop = stopOf(cut(of, [...groups.values()].flat()).map((fact) => dom(of, fact.item.id)), active[of]);
+        const stop = stopOf(cut(of, [...groups.values()].flat().map((fact) => dom(of, fact.item.id)), (id) => id), active[of]);
         let left = limit[of];
         return (
             <table role="grid" aria-labelledby={`${of}-title`} aria-rowcount={facts.length}>
                 {widths(columns)}
-                {heads(columns)}
+                {heads(of, columns)}
                 <tbody>
                     {[...groups].map(([title, list], index) => {
                         const drawn = list.slice(0, Math.max(0, left));
@@ -734,6 +865,9 @@ export function Mirror(props: MirrorProps) {
 
     function drawTree() {
         const columns = columnsOf("who");
+        const sorted = sortedOf("who", columns);
+        const turn = sort.who.isDown ? -1 : 1;
+        const byColumn = (left: Fact, right: Fact) => (sorted || turn < 0 ? byText(columns[sorted].sortBy(left), columns[sorted].sortBy(right)) * turn : 0) || compare(left.item.one, right.item.one) || byName(left.item, right.item);
         const hits = new Map(facts.map((fact) => [fact.item.id, fact]));
         const isOpen = (key: string) => Boolean(find.who.trim()) || !folded.has(key);
         const rows: { id: string; element: (isStop: boolean) => ReactNode }[] = [];
@@ -764,11 +898,12 @@ export function Mirror(props: MirrorProps) {
             rows.push({
                 id,
                 element: (isStop) => (
-                    <tr className={`r l${level} ${tone(fact)}`} role="row" aria-level={level} aria-expanded={key ? isOpen(key) : undefined} data-id={fact.item.id} key={id}>
+                    <tr className={`r ${sorted ? "flat" : `l${level}`} ${tone(fact)}`} role="row" aria-level={level} aria-expanded={key ? isOpen(key) : undefined} data-id={fact.item.id} key={id}>
                         <td role="gridcell">
                             <div className="cell">
                                 {before}
                                 {tickCell(fact, id, isStop)}
+                                {sorted > 0 && fact.item.group && fact.item.group !== "Dashboards" && <small className="table">{fact.item.group}</small>}
                             </div>
                         </td>
                         {columns.slice(1).map((column) => cellOf(column, fact, id))}
@@ -776,6 +911,8 @@ export function Mirror(props: MirrorProps) {
                     </tr>
                 ),
             });
+        // By another column than the name it is one list, with everything in it once.
+        if (sorted) for (const fact of [...facts].sort(byColumn)) if (!group || fact.item.places?.includes(group)) entry(fact, dom("who", fact.item.id), 1, null);
         const inside = new Map<string, Fact[]>();
         for (const fact of facts)
             for (const place of fact.item.places ?? []) {
@@ -784,7 +921,10 @@ export function Mirror(props: MirrorProps) {
                 if (own) own.push(fact);
                 else inside.set(place, [fact]);
             }
-        tree!.places.forEach(({ name, item }, index) => {
+        const places = tree!.places.map((place, index) => ({ ...place, index }));
+        // The last ones can be a rest, such as "In no app". So they are turned around and not sorted.
+        if (turn < 0) places.reverse();
+        if (!sorted) places.forEach(({ name, item, index }) => {
             if (group && group !== name) return;
             const own = inside.get(name) ?? [];
             const top = item && hits.get(item.id);
@@ -792,9 +932,9 @@ export function Mirror(props: MirrorProps) {
             if (top) entry(top, `${dom("who", top.item.id)}_${index}`, 1, own.length ? fold(name, name) : <i className="fold" />, own.length ? name : undefined);
             else plain(`g-${index}`, 1, name, name, "", undefined);
             if (!own.length || !isOpen(name)) return;
-            const groups = [...new Set(own.map((fact) => fact.item.group ?? ""))].sort((left, right) => Number(right === "Dashboards") - Number(left === "Dashboards") || left.localeCompare(right));
+            const groups = [...new Set(own.map((fact) => fact.item.group ?? ""))].sort((left, right) => Number(right === "Dashboards") - Number(left === "Dashboards") || compare(left, right) * turn);
             groups.forEach((title, at) => {
-                const list = own.filter((fact) => (fact.item.group ?? "") === title).sort((left, right) => left.item.one.localeCompare(right.item.one) || left.item.name.localeCompare(right.item.name));
+                const list = own.filter((fact) => (fact.item.group ?? "") === title).sort(byColumn);
                 const key = `${name}/${title}`;
                 const isTable = title !== "Dashboards";
                 const also = isTable ? (list[0].item.places ?? []).filter((place) => place !== name) : [];
@@ -815,16 +955,17 @@ export function Mirror(props: MirrorProps) {
             });
         });
         if (!rows.length) return nothing("who");
-        const drawn = cut("who", rows);
+        const drawn = cut("who", rows, (row) => row.id);
         const stop = stopOf(drawn.map((row) => row.id), active.who);
         const keys = () => tab.items.flatMap((item) => (item.places ?? []).map((place) => `${place}/${item.group ?? ""}`));
         return (
             <table role="treegrid" aria-labelledby="who-title">
                 {widths(columns)}
                 {heads(
+                    "who",
                     columns,
                     <>
-                        {!find.who.trim() && (
+                        {!sorted && !find.who.trim() && (
                             <button type="button" className="link" id="foldall" onClick={() => send({ type: "foldedAll", keys: keys() })}>
                                 {folded.size ? "Expand all" : "Collapse all"}
                             </button>
@@ -838,6 +979,8 @@ export function Mirror(props: MirrorProps) {
     }
 
     /* ---- mouse and keyboard ---- */
+    /** The lists have changed their width, so names wrap at other places. */
+    const settled = (event: { target: EventTarget }) => event.target === panes.current && document.activeElement?.closest(".rows") && document.activeElement.scrollIntoView?.({ block: "nearest" });
     const paneOf = (target: EventTarget) => (target as Element).closest<HTMLElement>(".pane")?.id as Side | undefined;
     const itemOf = (of: Side, id?: string) => source(of).find((item) => item.id === id);
     const onClick = (event: MouseEvent) => {
@@ -849,8 +992,8 @@ export function Mirror(props: MirrorProps) {
             const item = itemOf(of, option.id.slice(of.length + 1));
             return item && pickRow(of, item, event);
         }
-        const sorter = target.closest<HTMLElement>("[data-sort]")?.dataset.sort;
-        if (sorter !== undefined) return send({ type: "sorted", header: sorter });
+        const header = target.closest<HTMLElement>("[data-sort]")?.dataset.sort;
+        if (header !== undefined) return send({ type: "sorted", side: of, header });
         const row = target.closest<HTMLElement>(".r");
         if (!row) return;
         const main = row.querySelector<HTMLElement>(".tick")!;
@@ -885,7 +1028,14 @@ export function Mirror(props: MirrorProps) {
         const to = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: all.length - 1, PageDown: index + 12, PageUp: index - 12 }[event.key];
         if (to !== undefined) {
             event.preventDefault();
-            if (to >= all.length - 1) send({ type: "grown", side: of, total: rowCount.current[of] });
+            const ids = rowIds.current[of];
+            const edge = { Home: ids[0], End: ids[ids.length - 1] }[event.key];
+            if (edge && !event.shiftKey && !document.getElementById(edge)) {
+                send({ type: "moved", side: of, to: edge });
+                focusNext.current = edge;
+                return;
+            }
+            if (to >= all.length - 1) send({ type: "grown", side: of, total: ids.length });
             const next = all[Math.max(0, Math.min(all.length - 1, to))];
             if (isOption && event.shiftKey) {
                 const item = itemOf(of, next.id.slice(of.length + 1));
@@ -959,9 +1109,10 @@ export function Mirror(props: MirrorProps) {
     }, []);
 
     /* ---- menus ---- */
-    const menuItem = (role: string, label: string, isOn: boolean, onPick: () => void) => (
+    /** isOn: whether it is chosen. Without it, it only does something. */
+    const menuItem = (role: string, label: string, isOn: boolean | undefined, onPick: () => void) => (
         <button type="button" role={role} aria-checked={isOn} key={label} onClick={onPick}>
-            <Icon name="check" />
+            {isOn !== undefined && <Icon name="check" />}
             {label}
         </button>
     );
@@ -970,6 +1121,18 @@ export function Mirror(props: MirrorProps) {
         send({ type: "closed" });
     };
     const menuContent = () => {
+        if (menu?.kind === "discard")
+            return (
+                <>
+                    {menuItem("menuitem", `Discard ${plural(total, "change")}`, undefined, () => {
+                        send({ type: "closed" });
+                        onDraft(new Map());
+                        focusNext.current = "say";
+                        say("Changes discarded.");
+                    })}
+                    {menuItem("menuitem", "Keep", undefined, () => closeMenu())}
+                </>
+            );
         if (menu && menu.kind !== "parts") {
             const { value, options, onPick } = choices(menu.kind);
             return options.map(({ id, name }) => menuItem("menuitemradio", name, id === value, () => {
@@ -1003,10 +1166,10 @@ export function Mirror(props: MirrorProps) {
         );
     };
 
-    const hits = (which: "all" | "who" | "copy"): Hit[] => {
+    const hits = (which: "all" | "copy"): Hit[] => {
         const whoHits = tabs.flatMap((each) => each.items.map((item) => ({ item, note: item.group ? `${item.one}, ${item.group}` : item.one, tab: each.id })));
         if (which === "copy") return tab.items.filter((item) => !picked.includes(item)).map((item) => ({ item, note: plural(wantedRow(saved, draft, item.id).size, what.one) }));
-        return which === "who" ? whoHits : [...what.items.map((item) => ({ item, note: item.one })), ...whoHits];
+        return [...what.items.map((item) => ({ item, note: item.from ? `${item.one}, ${item.from}` : item.one })), ...whoHits];
     };
     const onHit = (hit: Hit) => {
         const which = finder;
@@ -1026,16 +1189,20 @@ export function Mirror(props: MirrorProps) {
     return (
         <>
             <div className="say" role="region" aria-label="What will happen">
-                <div>
-                    <h2 id="say" tabIndex={-1} ref={headline}>
-                        {sentence}
-                    </h2>
-                    <p id="sub">
+                <h2 id="say" className={level === 2 ? "tall" : undefined} tabIndex={-1} ref={headline}>
+                    <span>{level ? sentence.short : sentence.long}</span>
+                </h2>
+                <p id="sub">
                         {problem ? <b>{problem}</b> : detail.loss && <b>{detail.loss} </b>}
                         {!problem && detail.text}
-                        {elsewhere > 0 && ` ${plural(elsewhere, said ? "other change" : "change")} waiting.`}
+                        {elsewhere > 0 && ` ${plural(elsewhere, said ? "other change" : "change")} waiting`}
+                        {elsewhereLoss && (
+                            <>
+                                : <b>{elsewhereLoss}</b>
+                            </>
+                        )}
+                        {elsewhere > 0 && "."}
                     </p>
-                </div>
                 <div className="acts">
                     <button type="button" className="go" id="goto" aria-label="Go to anything, Ctrl K" onClick={() => send({ type: "opened", open: { type: "finder", kind: "all" } })}>
                         <Icon name="magnifying-glass" />
@@ -1058,11 +1225,9 @@ export function Mirror(props: MirrorProps) {
                             type="button"
                             className="btn"
                             id="discard"
-                            onClick={() => {
-                                onDraft(new Map());
-                                headline.current?.focus();
-                                say("Changes discarded.");
-                            }}
+                            aria-haspopup="menu"
+                            aria-expanded={menu?.kind === "discard"}
+                            onClick={() => send(menu?.kind === "discard" ? { type: "closed" } : { type: "opened", open: { type: "menu", from: "discard", kind: "discard" } })}
                         >
                             Discard
                         </button>
@@ -1073,7 +1238,7 @@ export function Mirror(props: MirrorProps) {
                 </div>
             </div>
             {children}
-            <div className="panes" data-lead={lead} ref={panes} onFocus={(event) => (focused.current = event.target as HTMLElement)} onClick={onClick} onKeyDown={onKeyDown} onMouseDown={(event) => event.shiftKey && event.preventDefault()}>
+            <div className="panes" data-lead={lead} ref={panes} onTransitionEnd={settled} onFocus={(event) => (focused.current = event.target as HTMLElement)} onClick={onClick} onKeyDown={onKeyDown} onMouseDown={(event) => event.shiftKey && event.preventDefault()}>
                 {pane("what")}
                 {pane("who")}
             </div>
@@ -1092,7 +1257,7 @@ export function Mirror(props: MirrorProps) {
                     onClose={() => send({ type: "closed" })}
                 />
             )}
-            {finder && !isFilter(finder) && <Finder id={base} title={finder === "copy" ? `Same ${many(what.one)} as which ${tab.one}?` : finder === "who" ? words.start.lookUp : "Go to anything"} hits={hits(finder)} onHit={onHit} onClose={() => send({ type: "closed" })} />}
+            {finder && !isFilter(finder) && <Finder id={base} title={finder === "copy" ? `Same ${many(what.one)} as which ${tab.one}?` : "Go to anything"} hits={hits(finder)} onHit={onHit} onClose={() => send({ type: "closed" })} />}
             <p className="sr-only" id="live" aria-live="polite">
                 {spoken}
             </p>

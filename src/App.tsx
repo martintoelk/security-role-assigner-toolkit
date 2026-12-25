@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { applyOperations, loadHeldRoles, loadRoleData } from "./data/dataverse";
 import { message } from "./data/query";
-import { indexRoles, planChanges, roleItems, targetItems, toRows, withWritten, type Plan } from "./domain/assignments";
+import { indexRoles, planChanges, roleItems, roleRules, targetItems, toRows, withWritten, type Plan } from "./domain/assignments";
 import type { JobKind } from "./domain/session";
 import type { SheetRules } from "./domain/sheet";
 import { parseTakeOver, rowsFor, type TakeOver } from "./domain/takeOver";
@@ -9,7 +9,7 @@ import type { BusinessUnitMode, HeldRoles, RoleData, Target } from "./domain/typ
 import { ApplyButton, Busy, DialogFrame, Header, Message, Notes, Review, type Tone } from "./ui/Frame";
 import { openInInspector } from "./ui/inspector";
 import { leftOut, question, summarize, type Question } from "./ui/messages";
-import { plural, rebase, tally, type Item, type Rules } from "./ui/rules";
+import { plural, rebase, tally, type Item } from "./ui/rules";
 import { Mirror, type MirrorProps, type Tab } from "./ui/Mirror";
 import { ResultDialog, ResultLine } from "./ui/Result";
 import { Cancelled, CHANGED, changedTo, useConnection, useSession, useTheme, useWaitingText, type Connection, type Job } from "./ui/useHost";
@@ -65,6 +65,8 @@ export default function App() {
     const [opening, setOpening] = useState<MirrorProps["opening"]>();
     /** Id of the business unit whose roles are listed. Empty: all. */
     const [unit, setUnit] = useState("");
+    /** Id of the solution whose roles are listed. Empty: all. */
+    const [solution, setSolution] = useState("");
     const cancel = useRef<AbortController>();
     const session = useSession();
     const connectionChanged = session.phase === "stale";
@@ -90,17 +92,25 @@ export default function App() {
         const unit = { header: "Business unit", width: "150px", value: (item: Item) => item.group ?? "" };
         const people = { header: "People", width: "78px", value: (item: Item) => item.people ?? 0 };
         return [
-            { id: "teams", label: "Teams", one: "team", items: shownTeams, filter: "All business units", columns: [...(data?.members ? [people] : []), unit] },
-            { id: "users", label: "Users", one: "user", items: users, filter: "All business units", columns: [unit] },
+            { id: "teams", label: "Teams", one: "team", items: shownTeams, filter: "All business units", groupName: "Business unit", columns: [...(data?.members ? [people] : []), unit] },
+            { id: "users", label: "Users", one: "user", items: users, filter: "All business units", groupName: "Business unit", columns: [unit] },
         ];
     }, [shownTeams, users, targets, data?.members]);
 
-    // A copy is from its own business unit. With classic ones it always is the copy of the team or user.
-    const rules = useMemo((): Rules => ({ fresh: (who, role) => [isClassic ? targets.get(who.id)!.businessUnitId : index.byId.get(role.id)!.businessUnitId] }), [targets, index, isClassic]);
-    const scopes = useMemo(
-        (): MirrorProps["scopes"] => (isClassic ? undefined : { what: { label: "All business units", options: units, value: unit, onPick: setUnit, has: (role) => index.byId.get(role.id)?.businessUnitId === unit } }),
-        [isClassic, units, unit, index],
-    );
+    const rules = useMemo(() => roleRules(targets, index, mode), [targets, index, mode]);
+    const scopes = useMemo((): MirrorProps["scopes"] => {
+        const solutions = data?.solutions ?? [];
+        // What was chosen can be gone after a refresh.
+        const chosen = solutions.find(({ id }) => id === solution);
+        const chosenUnit = units.some(({ id }) => id === unit) ? unit : "";
+        return {
+            what: [
+                // With classic business units every role is one row for all its copies.
+                { id: "unit", label: "All business units", options: isClassic ? [] : units, value: isClassic ? "" : chosenUnit, onPick: setUnit, has: (role) => index.byId.get(role.id)?.businessUnitId === chosenUnit },
+                { id: "solution", label: "All solutions", options: solutions, value: chosen?.id ?? "", onPick: setSolution, has: (role) => Boolean(chosen?.rootRoleIds.has(index.roleOf(role.id)!.rootRoleId)) },
+            ],
+        };
+    }, [isClassic, units, unit, data?.solutions, solution, index]);
 
     /** Runs one job of the session machine. What the job read may only be used after job.verify. */
     const run = async (kind: JobKind, label: string, title: string, work: (job: Job, progress: (text: string) => void) => Promise<void>) => {
@@ -137,7 +147,9 @@ export default function App() {
             if (!data || !SHEET.isSame(data, after)) {
                 setOpening(undefined);
                 setUnit("");
+                setSolution("");
             }
+            if (!next.solutions) say("The solutions could not be read, so the roles can't be filtered by solution. Everything else works.", "info");
         });
 
     const received = (sent?: TakeOver) => {
@@ -163,6 +175,7 @@ export default function App() {
         if (!ids.length) return say(`No roles taken over: none of the roles of ${from} was found here.`);
         // Otherwise it could hide some of them.
         setUnit("");
+        setSolution("");
         setOpening((current) => ({ side: "what", ids, tab: `${takeOver.type}s`, key: `${Number(current?.key ?? 0) + 1}` }));
         const [is, them] = ids.length === 1 ? ["is", "it"] : ["are", "them"];
         say(`${plural(ids.length, "role")} of ${from} ${is} picked. Nothing was changed. Now tick who should get ${them}.${missing ? ` ${notFound(missing)}` : ""}`, "info");
@@ -187,7 +200,7 @@ export default function App() {
             const plan = planChanges({ saved: rows, draft: wanted, targets: changed, held, index, mode: data.businessUnitMode });
             if (!plan.operations.length) return say(["Nothing to change.", ...(wanted.size ? leftOut(plan) : ["Somebody else has made these changes already."])].join(" "), "info");
             const who = [...teams, ...users].filter((item) => wanted.has(item.id));
-            const asked = question({ plan, who, saved: rows, index, mode: data.businessUnitMode });
+            const asked = question({ plan, who, saved: rows, held, index, mode: data.businessUnitMode });
             send({ type: "asked", question: { connection: data.connection, plan, held, question: asked } });
         });
     };
@@ -258,7 +271,7 @@ export default function App() {
             <main>
                 <Mirror
                     key={data ? data.connection.id + data.connection.url : ""}
-                    what={{ label: "Roles", one: "role", items: roles }}
+                    what={{ label: "Roles", one: "role", items: roles, from: isClassic ? undefined : "Business unit" }}
                     tabs={tabs}
                     saved={saved}
                     draft={draft}
@@ -324,6 +337,7 @@ export default function App() {
             {pending && (
                 <DialogFrame
                     title={pending.question.title}
+                    loss={pending.question.loss}
                     text={pending.question.text}
                     connection={pending.connection}
                     label="All changes"

@@ -317,7 +317,7 @@ it("clears rows, ticks and changes after a switch, and says how to go on", async
     expect(page()).toContain("The connection changed to Env b. Click Load / Refresh.");
     // The ids are the same in both environments, so a tick that stayed would show.
     await click("Load / Refresh");
-    expect(document.querySelectorAll("[role=option]")).toHaveLength(1);
+    expect(roleRows()).toHaveLength(1);
     expect(document.querySelectorAll("[role=option][aria-selected=true]")).toHaveLength(0);
     expect(button("No changes yet")!.getAttribute("aria-disabled")).toBe("true");
 });
@@ -378,7 +378,9 @@ it("takes a role away, and writes only what is still needed", async () => {
     // Somebody else was faster with the second one, and gave the first one another role.
     environments.a.sets.teamrolescollection = [holds(1), { teamid: guid(1), roleid: guid(99) }];
     await click("Review 2 changes");
-    expect(dialog()!.textContent).toContain("Take Salesperson from First team of a?3 people can lose access. There is no undo.");
+    expect(dialog()!.textContent).toContain("Take Salesperson from First team of a?3 people can lose access.There is no undo.");
+    // The other role is not in the list, but it is there.
+    expect(dialog()!.textContent).not.toContain("No role left");
     await press("dialog button", "Apply to");
     expect(environments.a.writes).toEqual([["disassociate", "team", guid(1), "teamroles_association", guid(10)]]);
 });
@@ -399,7 +401,7 @@ const twoUnits = () => {
     environments.a.sets.organizations = [{ orgdborgsettings: "<EnableOwnershipAcrossBusinessUnits>true</EnableOwnershipAcrossBusinessUnits>" }];
     environments.a.sets.roles.push({ roleid: guid(12), name: "Salesperson", _parentrootroleid_value: guid(10), ...businessUnit(91, "Service") });
 };
-const roleRows = () => [...document.querySelectorAll<HTMLElement>("[role=option]")];
+const roleRows = () => [...document.querySelectorAll<HTMLElement>("#what-list [role=option]")];
 
 it("lists a role once for each business unit, and gives exactly the one that was picked", async () => {
     twoUnits();
@@ -422,6 +424,42 @@ it("lists only the roles of the business unit that was chosen", async () => {
     await click("All business units");
     await press("[role^=menuitem]", "Service");
     expect(roleRows().map((row) => row.textContent)).toEqual([expect.stringContaining("Service")]);
+});
+
+it("lists only the roles of the solution that was chosen, with every copy, and keeps the choice over a refresh", async () => {
+    twoUnits();
+    environments.a.sets.roles.push({ roleid: guid(13), name: "Support", ...businessUnit(90, "Sales") });
+    environments.a.sets.solutions = [{ solutionid: guid(50), uniquename: "core", friendlyname: "Sales Core", ismanaged: false }];
+    environments.a.sets.solutioncomponents = [{ _solutionid_value: guid(50), objectid: guid(10) }];
+    await click("Load / Refresh");
+    expect(roleRows()).toHaveLength(3);
+    await click("All solutions");
+    await press("[role^=menuitem]", "Sales Core");
+    const both = [expect.stringContaining("Salesperson, Sales"), expect.stringContaining("Salesperson, Service")];
+    expect(roleRows().map((row) => row.textContent)).toEqual(both);
+    await click("Load / Refresh");
+    expect(roleRows().map((row) => row.textContent)).toEqual(both);
+    // Without the solution there is nothing left to filter by, and nobody could take the filter off.
+    environments.a.sets.solutions = [];
+    await click("Load / Refresh");
+    expect(roleRows()).toHaveLength(3);
+});
+
+it("works without the solutions, and says so", async () => {
+    environments.a.denied = ["solutioncomponents"];
+    await click("Load / Refresh");
+    expect(roleRows()).toHaveLength(1);
+    expect(button("All solutions")).toBeUndefined();
+    expect(page()).toContain("The solutions could not be read");
+});
+
+it("says who would be left without any role", async () => {
+    environments.a.sets.teamrolescollection = [{ teamid: guid(1), roleid: guid(10) }];
+    await click("Load / Refresh");
+    await click("Salesperson");
+    await click("First team of a");
+    await click("Review 1 change");
+    expect(dialog()!.textContent).toContain("No role left");
 });
 
 it("takes one business unit's role away and leaves the other one", async () => {
@@ -483,7 +521,7 @@ it("picks exactly the copy that was sent", async () => {
     expect(environments.a.writes.map((write) => write.at(-1))).toEqual([guid(12)]);
 });
 
-it("copies exactly the roles another team has, from the same business units", async () => {
+it("copies the roles of another team, each from the own business unit where that team has its own", async () => {
     twoUnits();
     environments.a.sets.teams[1] = { ...environments.a.sets.teams[1], ...businessUnit(91, "Service") };
     environments.a.sets.teamrolescollection = [{ teamid: guid(1), roleid: guid(10) }];
@@ -493,7 +531,7 @@ it("copies exactly the roles another team has, from the same business units", as
     await press("#finder [role=option]", "First team of a");
     await click("Review 1 change");
     await press("dialog button", "Apply to");
-    expect(environments.a.writes.map((write) => write.at(-1))).toEqual([guid(10)]);
+    expect(environments.a.writes.map((write) => write.at(-1))).toEqual([guid(12)]);
 });
 
 it("keeps no plan for roles of other business units once the environment has classic ones", async () => {

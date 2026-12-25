@@ -1,4 +1,4 @@
-import { changesOf, type Item, type Row, type Rows } from "../ui/rules";
+import { changesOf, type Item, type Row, type Rows, type Rules } from "../ui/rules";
 import { onePerRole, type BusinessUnitMode, type ChangeAction, type HeldRoles, type SecurityRole, type Target } from "./types";
 
 // Between Dataverse and the screen. There, every copy of a role is a row of its own, because the business unit decides whose data
@@ -84,6 +84,21 @@ export function toRows(held: HeldRoles, { byId, keyOf }: RoleIndex): Rows {
             return [targetId, row];
         }),
     );
+}
+
+/** What a new tick gives, and what "Same roles as..." gives instead of a role of the one it copies. */
+export function roleRules(targets: ReadonlyMap<string, Target>, index: RoleIndex, mode: BusinessUnitMode): Rules {
+    const unitOf = (id: string) => targets.get(id)!.businessUnitId;
+    // With classic ones a role always is the copy of the team or user.
+    if (mode === "classic") return { fresh: (who) => [unitOf(who.id)] };
+    return {
+        // A copy is from its own business unit.
+        fresh: (_, role) => [index.byId.get(role.id)!.businessUnitId],
+        alike: (who, model, roleId) => {
+            const role = index.byId.get(roleId)!;
+            return (role.businessUnitId === unitOf(model.id) && index.inUnit(role.rootRoleId, unitOf(who.id))?.id) || roleId;
+        },
+    };
 }
 
 /** The writes behind the ticks. saved has to be made of held, as it was read right before. A role is given before another one is taken. */

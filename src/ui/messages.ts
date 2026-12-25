@@ -1,6 +1,6 @@
 import type { ChangeLog } from "../data/dataverse";
-import { roleText, type Operation, type Plan, type RoleIndex } from "../domain/assignments";
-import type { BusinessUnitMode } from "../domain/types";
+import { roleText, withWritten, type Operation, type Plan, type RoleIndex } from "../domain/assignments";
+import type { BusinessUnitMode, HeldRoles } from "../domain/types";
 import type { Line, Reviewed } from "./Frame";
 import { few, heads, plural, rowOf, tally, type Item, type Rows } from "./rules";
 import { explain, type Summary } from "./Result";
@@ -19,7 +19,8 @@ export const leftOut = ({ withoutCopy, unknownRoles }: Plan) => [
 
 export interface Question {
     title: string;
-    /** One line that says who can lose something. */
+    /** Who can lose something. Stands out. Not set if nobody does. */
+    loss?: string;
     text: string;
     /** What makes this change bigger or riskier than it looks. */
     warnings: string[];
@@ -28,7 +29,7 @@ export interface Question {
 }
 
 /** What the user must see before anything is changed: how much, for whom, and every single change. */
-export function question({ plan, who, saved, index, mode }: { plan: Plan; who: readonly Item[]; saved: Rows; index: RoleIndex; mode: BusinessUnitMode }): Question {
+export function question({ plan, who, saved, held, index, mode }: { plan: Plan; who: readonly Item[]; saved: Rows; held: HeldRoles; index: RoleIndex; mode: BusinessUnitMode }): Question {
     const { operations } = plan;
     const byTarget = new Map<string, Operation[]>();
     for (const operation of operations) byTarget.set(operation.target.id, [...(byTarget.get(operation.target.id) ?? []), operation]);
@@ -43,7 +44,8 @@ export function question({ plan, who, saved, index, mode }: { plan: Plan; who: r
         title: isOne
             ? `${added.length ? "Give" : "Take"} ${index.nameOf([...roles][0])} ${added.length ? "to" : "from"} ${tally(touched)}?`
             : `${[added.length && `Give ${plural(added.length, "role")}`, removed.length && (added.length ? `take ${removed.length.toLocaleString()} away` : `Take ${plural(removed.length, "role")} away`)].filter(Boolean).join(" and ")}?`,
-        text: losing.length ? `${heads(losing)} can lose access. There is no undo.` : "Nobody loses anything. There is no undo.",
+        loss: losing.length ? `${heads(losing)} can lose access.` : undefined,
+        text: losing.length ? "There is no undo." : "Nobody loses anything. There is no undo.",
         warnings: [
             ...(disabled ? [`${plural(disabled, "disabled user")} will get roles too.`] : []),
             ...(added.length && mode === "unknown" ? ["It could not be read whether this environment uses modernized business units. With classic business units, Dataverse refuses roles from another business unit."] : []),
@@ -59,6 +61,8 @@ export function question({ plan, who, saved, index, mode }: { plan: Plan; who: r
                 note: [item.group, item.one === "team" && item.people !== undefined && plural(item.people, "person")].filter(Boolean).join(", "),
                 added: lines("add"),
                 removed: lines("remove"),
+                // By what Dataverse holds, with the roles that this tool can't show.
+                warning: withWritten(held, own).get(item.id)!.size ? undefined : "No role left",
                 kept: kept.length ? `Keeps ${few(kept)}` : undefined,
             };
         }),

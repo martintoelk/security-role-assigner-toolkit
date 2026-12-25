@@ -20,10 +20,13 @@ export interface Item {
     name: string;
     /** One of them in lower case, such as "team" or "form". */
     one: string;
-    /** Which one of several with the same name, such as the business unit of a role. */
-    from?: string;
     /** What the filter and the tree sort by, such as the business unit or the table. */
     group?: string;
+    /**
+     * The business unit of a role, where the same role is in the list once for each of them. Stands beside the name in the
+     * lists, and in brackets after it everywhere else.
+     */
+    from?: string;
     /** Only in the tree: the apps it is in. */
     places?: readonly string[];
     /** How many people it stands for. */
@@ -51,6 +54,11 @@ export interface Rules {
      * Without any part it can't be given.
      */
     fresh?: (who: Item, what: Item) => Parts;
+    /**
+     * What "Same as..." gives instead of something that the model has, by id. Such as the copy of a role of somebody's own
+     * business unit for one that the model has from its own.
+     */
+    alike?: (who: Item, model: Item, whatId: string) => string;
     /** How many changes these are to the person who confirms them. Without it every part counts. */
     count?: (changes: Change[]) => number;
     /** Two that take each other's place, such as two connections of the same connector. A row that has none of them is left out. */
@@ -104,10 +112,12 @@ export function same(rules: Rules, saved: Rows, draft: Rows, picked: readonly It
     const from = [...wantedRow(saved, draft, model.id)];
     return picked.reduce((rows, who) => {
         const row = new Map([...wantedRow(saved, rows, who.id)].filter(([id]) => !known.has(id)));
-        for (const [id, parts] of from) {
+        for (const [had, parts] of from) {
+            if (!known.has(had)) continue;
+            const id = rules.alike?.(who, model, had) ?? had;
             const item = known.get(id);
             if (!item) continue;
-            const isOwn = rules.fresh && sameParts(parts, rules.fresh(model, item));
+            const isOwn = rules.fresh && sameParts(parts, rules.fresh(model, known.get(had)!));
             const now = rowOf(saved, who.id).get(id) ?? (isOwn ? rules.fresh!(who, item) : parts);
             if (now.length) row.set(id, now);
         }
@@ -229,6 +239,8 @@ export const plural = (count: number, one: string) => `${count.toLocaleString()}
 export const listed = (parts: readonly string[]) => (parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`);
 /** For a list that can be long: "A, B, C and 11 more". */
 export const few = (parts: readonly string[], limit = 5) => (parts.length > limit + 1 ? `${parts.slice(0, limit).join(", ")} and ${(parts.length - limit).toLocaleString()} more` : listed(parts));
+/** The name, with what tells it apart from another one of that name. */
+export const full = (item: Item) => (item.from ? `${item.name} (${item.from})` : item.name);
 export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** "3 teams and Megan Bowen". Counts only: also a single one is counted instead of named. */
@@ -239,7 +251,7 @@ export function tally(items: readonly Item[], { more = "", countsOnly = false } 
         if (own) own.push(item);
         else kinds.set(item.one, [item]);
     }
-    return listed([...kinds].map(([one, own]) => (countsOnly ? plural(own.length, one) : own.length === 1 ? own[0].name : `${own.length.toLocaleString()} ${more}${many(one)}`)));
+    return listed([...kinds].map(([one, own]) => (countsOnly ? plural(own.length, one) : own.length === 1 ? full(own[0]) : `${own.length.toLocaleString()} ${more}${many(one)}`)));
 }
 export const people = (items: readonly Item[]) => items.reduce((sum, item) => sum + (item.people ?? 0), 0);
 /** "9 people", or who it is if the number is not known. "Up to": somebody can be in two teams, or in a team and stand for themselves. */
