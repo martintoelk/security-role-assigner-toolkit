@@ -638,7 +638,7 @@ export function Mirror(props: MirrorProps) {
                         "Ctrl or Shift selects several"
                     ) : hiddenOn ? (
                         <>
-                            {hiddenOn.toLocaleString()} more with a tick {hiddenOn === 1 ? "is" : "are"} hidden by the filters. {clearButton(of, "Show all")}
+                            {hiddenOn.toLocaleString()} more with a tick {hiddenOn === 1 ? "is" : "are"} hidden by the filters. {clearButton(of, "Show all", "show")}
                         </>
                     ) : (
                         `Space ticks. The arrow or Enter ${of === "who" ? `shows all ${many(what.one)} of that` : "goes to that"} ${one}.`
@@ -665,11 +665,11 @@ export function Mirror(props: MirrorProps) {
         } else if (scrollTop - 2 * clientHeight < above) send({ type: "grown", side: of, total, isUp: true });
     };
 
-    const clearButton = (of: Side, text: string) => (
+    const clearButton = (of: Side, text: string, id: "show" | "clear") => (
         <button
             type="button"
             className="link"
-            id={`clear-${of}`}
+            id={`${id}-${of}`}
             onClick={() => {
                 send({ type: "cleared", side: of });
                 for (const scope of setScopes(of)) scope.onPick("");
@@ -691,7 +691,7 @@ export function Mirror(props: MirrorProps) {
         return (
             <p className="none">
                 {source(of).length ? "Nothing matches. " : "There are none. "}
-                {isFiltered(of) && clearButton(of, "Clear filters")}
+                {isFiltered(of) && clearButton(of, "Clear filters", "clear")}
             </p>
         );
     };
