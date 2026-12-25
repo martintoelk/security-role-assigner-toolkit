@@ -249,7 +249,7 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 10px; padding: 
   #root:has(> .mirror) { overflow: visible; }
   .mirror { height: auto; min-height: 100%; }
   .bar, .say { flex-wrap: wrap; padding-inline: 16px; }
-  .say { grid-template-columns: minmax(0, 1fr); }
+  .say { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
   .say h2 { display: block; height: auto; white-space: normal; }
   .say .acts { grid-row: 3; margin-top: 10px; }
   .acts { flex-wrap: wrap; }
