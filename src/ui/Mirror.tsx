@@ -90,8 +90,8 @@ export interface Words {
 }
 
 export interface MirrorProps {
-    /** from: what the business unit beside the names is called in the head of its column. */
-    what: { label: string; one: string; items: readonly Item[]; from?: string };
+    /** from: what the business unit beside the names is called in the head of its column. groupName: the same for the group, such as "Connector". */
+    what: { label: string; one: string; items: readonly Item[]; from?: string; groupName?: string };
     tabs: readonly Tab[];
     saved: Rows;
     draft: Rows;
@@ -273,6 +273,8 @@ export function Mirror(props: MirrorProps) {
 
     /** Where the keyboard is. A row or button can go away under it, and then the next key would go nowhere. */
     const focused = useRef<HTMLElement>();
+    /** The row that was just asked to be drawn. Asked only once, or a row that never comes would ask without end. */
+    const awaited = useRef<string>();
     const isLost = () => document.activeElement === document.body || !document.activeElement;
     useLayoutEffect(() => {
         // A sorted row can be drawn anew. Then it is another element with the same id.
@@ -281,8 +283,10 @@ export function Mirror(props: MirrorProps) {
         if (id === undefined) return;
         const of = id.startsWith("who-") ? "who" : "what";
         const at = document.getElementById(id) ? -1 : rowIds.current[of].indexOf(id);
-        if (at >= 0) {
-            focusNext.current = id;
+        const isAsked = awaited.current === id;
+        awaited.current = undefined;
+        if (at >= 0 && !isAsked) {
+            focusNext.current = awaited.current = id;
             return send({ type: "reached", side: of, at, fromTop: !isChoice(of, lead) || Boolean(tree && of === "who") });
         }
         // The button of a menu goes with its tick. Then the tick itself is next.
@@ -394,7 +398,7 @@ export function Mirror(props: MirrorProps) {
     }
     /** Those of the list to pick from. A function, because the rows are sorted by them further up. */
     function choiceColumns(of: Side): Choice[] {
-        const groupName = of === "who" ? (tree?.groupName ?? tab.groupName) : undefined;
+        const groupName = of === "who" ? (tree?.groupName ?? tab.groupName) : what.groupName;
         const holds = (item: Item, isSaved = false) => {
             const rows = isSaved ? NONE : draft;
             if (of === "who") return words.holds?.(item, wantedRow(saved, rows, item.id)) ?? plural(wantedRow(saved, rows, item.id).size, what.one);
@@ -679,12 +683,15 @@ export function Mirror(props: MirrorProps) {
         const list = new Set(source(other(lead)));
         return said.facts.filter((fact) => (fact.on || fact.less) && list.has(fact.item) && !seen.has(fact.item)).length;
     })();
-    const nothing = (of: Side) => (
-        <p className="none">
-            {source(of).length ? "Nothing matches. " : "There are none. "}
-            {isFiltered(of) && clearButton(of, "Clear filters")}
-        </p>
-    );
+    const nothing = (of: Side) => {
+        rowIds.current[of] = [];
+        return (
+            <p className="none">
+                {source(of).length ? "Nothing matches. " : "There are none. "}
+                {isFiltered(of) && clearButton(of, "Clear filters")}
+            </p>
+        );
+    };
 
     function drawChoices(of: Side) {
         const list = shown[of];

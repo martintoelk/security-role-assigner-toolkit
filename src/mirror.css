@@ -120,6 +120,7 @@ mark { background: light-dark(#ffe58a, #6b5200); color: light-dark(#14161b, #fff
 .opt { min-height: 34px; border-radius: 8px; }
 .opt > * { min-width: 0; overflow-wrap: anywhere; }
 .opt small { font-size: 13px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.opt small.bad { color: var(--cut); }
 .opt.same > :first-child { color: var(--ink2); }
 .opt .unit { color: var(--ink); }
 .opt:hover { background: light-dark(#0000000a, #ffffff12); }
