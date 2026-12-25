@@ -25,6 +25,24 @@ describe("loadRoleData", () => {
         expect(host.requests.filter((path) => path.startsWith("systemusers")).slice(1)).toEqual([expect.stringMatching(/^systemusers\?.*skiptoken=5000$/), expect.stringMatching(/^systemusers\?.*skiptoken=10000$/)]);
     });
 
+    it("knows the roles of every solution but the default one, and does without them", async () => {
+        const host = new FakeHost().install();
+        const [core, base, empty, all] = [50, 51, 52, 53].map(guid);
+        host.sets.solutions = [
+            { solutionid: core, uniquename: "core", friendlyname: "Sales Core", ismanaged: false },
+            { solutionid: base, uniquename: "base", friendlyname: "", ismanaged: true },
+            { solutionid: empty, uniquename: "empty", friendlyname: "Nothing", ismanaged: false },
+            { solutionid: all, uniquename: "Default", friendlyname: "Default Solution", ismanaged: false },
+        ];
+        host.sets.solutioncomponents = [[core, 10], [core, 11], [base, 10], [all, 10], [guid(99), 10]].map(([solution, role]) => ({ _solutionid_value: solution, objectid: guid(role as number) }));
+        expect((await loadRoleData()).solutions).toEqual([
+            { id: base, name: "base (managed)", rootRoleIds: new Set([guid(10)]) },
+            { id: core, name: "Sales Core", rootRoleIds: new Set([guid(10), guid(11)]) },
+        ]);
+        host.denied = ["solutions"];
+        expect(await loadRoleData()).toMatchObject({ roles: [], solutions: undefined });
+    });
+
     it("leaves out access teams and marks agent teams", async () => {
         const host = new FakeHost().install();
         host.sets.teams = [

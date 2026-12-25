@@ -1,4 +1,5 @@
-import { onePerRole, type SecurityRole, type TargetType } from "./types";
+import type { RoleIndex } from "./assignments";
+import type { TargetType } from "./types";
 
 /** Roles of a team or user that the Role Inspector sends, to give them to others. */
 export interface TakeOver {
@@ -21,10 +22,8 @@ export function parseTakeOver(data: unknown): TakeOver | undefined {
     return ids.length ? { type: entity === "team" ? "team" : "user", id: recordId, roleIds: ids, url } : undefined;
 }
 
-/** The rows to check for these roles. With classic business units a role is one row for all its copies. */
-export function rowsFor(roleIds: string[], roles: SecurityRole[], isClassic: boolean): { rows: SecurityRole[]; missing: number } {
-    const byId = new Map(roles.map((role) => [role.id, role]));
+/** The rows of these roles. The same copies that were sent, but with classic business units a role is one row for all of them. */
+export function rowsFor(roleIds: string[], { byId, keyOf }: RoleIndex): { ids: string[]; missing: number } {
     const found = roleIds.flatMap((roleId) => byId.get(roleId) ?? []);
-    const roots = new Set(found.map((role) => role.rootRoleId));
-    return { rows: isClassic ? onePerRole(roles).filter((role) => roots.has(role.rootRoleId)) : found, missing: roleIds.length - found.length };
+    return { ids: [...new Set(found.map(keyOf))], missing: roleIds.length - found.length };
 }

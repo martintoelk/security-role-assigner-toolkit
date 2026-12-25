@@ -23,6 +23,14 @@ export interface SecurityRole extends Listed {
     rootRoleId: string;
 }
 
+/** A solution, to filter the roles by. */
+export interface Solution {
+    id: string;
+    name: string;
+    /** Ids of the root roles in it. A solution never holds one of the other copies. */
+    rootRoleIds: ReadonlySet<string>;
+}
+
 export interface RoleData {
     teams: Target[];
     users: Target[];
@@ -32,6 +40,8 @@ export interface RoleData {
     held: HeldRoles;
     /** How many people are in each team. Not set if that can't be read. */
     members?: Map<string, number>;
+    /** Every visible solution with a role in it. Not set if that can't be read. */
+    solutions?: Solution[];
 }
 
 /** Role ids per target id. */

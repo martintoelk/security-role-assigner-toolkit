@@ -1,5 +1,5 @@
 import type { Words } from "./Mirror";
-import { few, heads, listed, ON, people, plural, rowOf, tally, type Item, type Row, type Rows, type Rules } from "./rules";
+import { few, full, heads, listed, ON, people, plural, rowOf, tally, type Item, type Row, type Rows, type Rules } from "./rules";
 
 // What a tick means in each add-on, and how it is said. Same file in every web tool: change it in the design, not here.
 
@@ -10,7 +10,17 @@ const unique = <T,>(items: T[]) => [...new Set(items)];
 
 /* ---- Role Assigner: security roles for teams and users ---- */
 export const assignerWords: Words = {
-    start: { title: "Pick a role", text: "Then tick the teams and users that should have it. Nothing is written before you review it.", empty: "Pick a role first. Then tick its teams and users here.", lookUp: "Look up a team or user" },
+    start: { title: "Pick a role", text: "Then tick the teams and users that should have it. You can also start with one of them. Nothing is written before you review it." },
+    near: (item, { side, picked }) => {
+        const [first, ...rest] = picked.map((one) => (side === "what" ? one.from : one.group));
+        const own = side === "what" ? item.group : item.from;
+        return first === undefined || own === undefined || (side === "who" ? false : !picked[0].from) || rest.some((unit) => unit !== first) ? undefined : own === first ? first : "";
+    },
+    others: "other business units",
+    loss: (changes) => {
+        const loss = unique(changes.filter((change) => !change.isAdded).map((change) => change.who));
+        return loss.length ? `${heads(loss)} can lose access` : undefined;
+    },
     plus: { what: ["goes to", "go to"], who: ["gets", "get"] },
     less: { what: ["leaves", "leave"], who: ["loses", "lose"] },
     row: { what: { plus: "will get it", less: "will lose it", moved: "unit changes" }, who: { plus: "will get it", less: "will lose it", moved: "unit changes" } },
@@ -30,6 +40,7 @@ export const assignerWords: Words = {
     },
     nobody: "nobody",
     also: { who: "Other roles", what: "Others with it" },
+    counts: { what: "Given to", who: "Roles" },
 };
 
 /* ---- Role Manager: who sees apps, forms, views and dashboards ---- */
@@ -64,7 +75,11 @@ export const managerWords = (saved: Rows, draft: Rows, nameOf: (role: string) =>
     // With many roles only the difference says anything: "opens to Basic User".
     const saysDifference = (picked: readonly Item[]) => picked.some((item) => roles(item).length > 3 && !rowOf(saved, item.id).has(EVERYONE));
     return {
-        start: { title: "Pick a role", text: "Then tick the apps, forms, views and dashboards it should see. Nothing is written before you review it.", empty: "Pick a role first. Then tick what it should see here.", lookUp: "Look up a form, view or app" },
+        start: { title: "Pick a role", text: "Then tick the apps, forms, views and dashboards it should see. You can also start with one of them. Nothing is written before you review it." },
+        loss: (changes) => {
+            const closed = closing(saved, draft, unique(changes.map((change) => change.who)));
+            return closed.length ? `${tally(closed)} ${closed.length === 1 ? "closes" : "close"} for everybody else` : undefined;
+        },
         plus: { what: ["is added to", "are added to"], who: ["opens to", "open to"] },
         less: { what: ["is removed from", "are removed from"], who: ["closes for", "close for"] },
         row: { what: { plus: "will be shown", less: "will be hidden" }, who: { plus: "will see it", less: "will no longer see it" } },
@@ -72,19 +87,25 @@ export const managerWords = (saved: Rows, draft: Rows, nameOf: (role: string) =>
         rowWord: (fact, { side, picked }) => {
             const isEveryone = (side === "what" ? picked[0].id : fact.item.id) === EVERYONE;
             if (isEveryone) return fact.plus ? { text: "opens to everyone" } : fact.less ? { text: "closes for everyone else", isLoss: true } : undefined;
-            return side === "what" && fact.plus && rowOf(saved, fact.item.id).has(EVERYONE) ? { text: "closes for everyone else", isLoss: true } : undefined;
+            const isOpen = side === "what" && rowOf(saved, fact.item.id).has(EVERYONE);
+            // Without a tick, but visible.
+            return !isOpen ? undefined : fact.plus ? { text: "closes for everyone else", isLoss: true } : fact.on ? undefined : { text: ["open to everyone", fact.item.mark ?? fact.item.hint].filter(Boolean).join(", "), isLoss: Boolean(fact.item.mark) };
         },
-        title: ({ side, picked, changes }) => {
+        title: ({ side, picked, changes }, isShort) => {
             if (side === "what" || !changes.length || saysDifference(picked)) return undefined;
             const open = (item: Item) => {
                 const row = roles(item);
-                return row.includes(EVERYONE) ? "everyone" : row.length > 3 ? plural(row.length, "role") : listed(row.map(nameOf)) || "nobody";
+                return row.includes(EVERYONE) ? "everyone" : row.length > (isShort ? 1 : 3) ? plural(row.length, "role") : listed(row.map(nameOf)) || "nobody";
             };
             const texts = new Set(picked.map(open));
             const [only] = texts;
             return (
                 <>
-                    {picked.length > 1 ? plural(picked.length, "entry") : picked[0].name} will be open {texts.size === 1 && only !== "everyone" && "only "}to <ins>{texts.size > 1 ? "different roles" : only}</ins>
+                    {picked.length > 1 ? <span>{plural(picked.length, "entry")}</span> : <span>{picked[0].name}</span>}
+                    <span>
+                        {" "}
+                        will be open {texts.size === 1 && only !== "everyone" && "only "}to <ins>{texts.size > 1 ? "different roles" : only}</ins>
+                    </span>
                 </>
             );
         },
@@ -92,7 +113,7 @@ export const managerWords = (saved: Rows, draft: Rows, nameOf: (role: string) =>
             if (side === "what") return `${picked[0].id === EVERYONE ? "can see" : picked.length > 1 ? "are chosen for" : "is chosen for"} ${had(facts) || "nothing yet"}`;
             if (picked.length > 1) return "are open to different roles";
             const roles = facts.filter((fact) => fact.on);
-            return `is open to ${roles.some((fact) => fact.item.id === EVERYONE) ? "everyone" : roles.length > 2 ? plural(roles.length, "role") : listed(roles.map((fact) => fact.item.name)) || "nobody"}`;
+            return `is open to ${roles.some((fact) => fact.item.id === EVERYONE) ? "everyone" : roles.length > 2 ? plural(roles.length, "role") : listed(roles.map((fact) => full(fact.item))) || "nobody"}`;
         },
         detail: ({ side, picked, changes }) => {
             const closed = closing(saved, draft, unique(changes.map((change) => change.who)));
@@ -106,6 +127,7 @@ export const managerWords = (saved: Rows, draft: Rows, nameOf: (role: string) =>
         },
         nobody: "nothing",
         also: { who: "Shown to", what: "Also sees" },
+        counts: { what: "Can see", who: "Open to" },
         holds: (item, row) => `${item.one}, ${row.has(EVERYONE) ? "everyone" : plural(row.size, "role")}`,
     };
 };
@@ -140,7 +162,7 @@ export const moverRules = (typeOf: (connection: string) => string | undefined): 
     isSwap: (left, right) => typeOf(left.id) === typeOf(right.id),
 });
 export const moverWords = (notAllowed: number): Words => ({
-    start: { title: "Pick a connection", text: "Then tick the flows and agents that should use it. Nothing is written before you review it.", empty: "Pick a connection first. Then tick its flows and agents here.", lookUp: "Look up a flow or agent" },
+    start: { title: "Pick a connection", text: "Then tick the flows and agents that should use it. You can also start with one of them. Nothing is written before you review it." },
     plus: { what: ["takes over", "take over"], who: ["moves to", "move to"] },
     // Where it moves to says enough.
     less: { what: ["gives up", "give up"], who: ["", ""] },
@@ -154,4 +176,5 @@ export const moverWords = (notAllowed: number): Words => ({
     detail: ({ side }) => ({ text: `${side === "what" ? "Tick what should use it from now on." : "Tick the connection that should be used from now on."}${notAllowed ? ` ${plural(notAllowed, "flow")} still ${notAllowed === 1 ? "uses" : "use"} a connection that is not allowed.` : ""}` }),
     nobody: "not used",
     also: { who: "Uses now", what: "Used by" },
+    counts: { what: "Used by", who: "Uses" },
 });

@@ -14,7 +14,7 @@ or user can hold roles from any business unit, and also works with classic busin
 - A progress bar with the current change and **Stop after this change**. If all went well, one line says so. Otherwise the
   result opens: failed, not known, done (up to 500 per section). **Copy** puts it on the clipboard. What failed or was not
   attempted stays as a change to review.
-- Search, filter by business unit, click-to-sort columns, light and dark theme. Everything works with the keyboard:
+- Search, filter by business unit and solution, click-to-sort columns in every list, light and dark theme. Everything works with the keyboard:
   Ctrl+K finds any role, team or user, F6 moves between the lists, Space ticks, Ctrl+Enter reviews.
 - **Inspect** opens the picked team or user in the
   [Modernized BU Security Role Inspector](https://github.com/martintoelk/user-team-role-inspector-toolkit), if installed.
@@ -37,12 +37,18 @@ teams and users to a JSON file first.
 
 The mode is read from the environment and shown at the top.
 
-- **Modernized:** a role is shown once. **Gets it from** says from which business unit a team or user has it, and opens a
-  list to pick others, also several. A new tick starts with the own business unit of the team or user.
-- **Classic:** a role always comes from the own business unit, so there is nothing to pick. Taking a role away removes every
+- **Modernized:** every business unit's copy of a role is a row of its own, with the business unit beside the name. A tick
+  gives exactly that copy. The teams and users of the same business unit are listed first.
+- **Classic:** a role always comes from the own business unit, so each role is one row. Taking a role away removes every
   copy of it.
-- **Unknown:** the setting could not be read. Business units can be picked, and the review says that Dataverse may refuse
-  another one than the own.
+- **Unknown:** the setting could not be read. You see every copy, and the review says that Dataverse may refuse one from
+  another business unit than the own.
+
+**Same roles as…** gives the copy of the own business unit for each role that the other one has from its own. Roles from a
+third business unit stay as they are.
+
+Both lists can be filtered by business unit, and the roles also by solution. A solution holds a role once, so all copies of
+it are listed. If the solutions can't be read, that filter is left out and the tool says so.
 
 ## How it differs from similar tools
 

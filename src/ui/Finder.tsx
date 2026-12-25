@@ -16,8 +16,14 @@ export function Finder({ id, title, hits, onHit, onClose }: { id: string; title:
     const [query, setQuery] = useState("");
     const [at, setAt] = useState(0);
     const shown = useMemo(() => {
-        const text = query.trim().toLocaleLowerCase();
-        return hits.filter((hit) => hit.item.name.toLocaleLowerCase().includes(text)).slice(0, 60);
+        // "sales europe" finds the role Salesperson of the business unit Europe.
+        const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+        const found: Hit[] = [];
+        for (const hit of hits) {
+            const text = `${hit.item.name}\n${hit.item.from ?? ""}`.toLocaleLowerCase();
+            if (words.every((word) => text.includes(word)) && found.push(hit) === 60) break;
+        }
+        return found;
     }, [query, hits]);
     useModal(dialog);
     useEffect(() => {

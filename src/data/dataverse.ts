@@ -1,9 +1,11 @@
 import type { Operation } from "../domain/assignments";
-import type { BusinessUnitMode, HeldRoles, RoleData, SecurityRole, Target, TargetType } from "../domain/types";
+import type { BusinessUnitMode, HeldRoles, RoleData, SecurityRole, Solution, Target, TargetType } from "../domain/types";
 import { flag, formatted, id, isRefusal, message, queryAll, text, withDoubt, type Row } from "./query";
 
 /** Targets per request when reading held roles. Keeps the URL well below the limit. */
 const TARGETS_PER_REQUEST = 50;
+/** The component type of a security role in a solution. */
+const ROLE_COMPONENT = 20;
 /** Requests running at the same time when reading held roles. */
 const PARALLEL = 5;
 
@@ -37,7 +39,7 @@ export async function loadRoleData(onProgress?: (text: string) => void): Promise
         counts[name] = count;
         onProgress?.(`Loading... ${counts.teams.toLocaleString()} teams, ${counts.users.toLocaleString()} users, ${counts.roles.toLocaleString()} roles, ${counts.assignments.toLocaleString()} assignments so far`);
     };
-    const [teams, users, roles, businessUnitMode, held, members] = await Promise.all([
+    const [teams, users, roles, businessUnitMode, held, members, solutions] = await Promise.all([
         // Type 1 is an access team, which can't hold security roles.
         queryAll("teams?$select=name,_businessunitid_value,teamtype,description&$filter=teamtype ne 1", progress("teams")),
         queryAll("systemusers?$select=fullname,_businessunitid_value,isdisabled", progress("users")),
@@ -46,6 +48,8 @@ export async function loadRoleData(onProgress?: (text: string) => void): Promise
         loadAssignments(progress("assignments")),
         // Only for the head count, so it must not block the tool.
         loadMembers().catch(() => undefined),
+        // Only for a filter.
+        loadSolutions().catch(() => undefined),
     ]);
     return {
         teams: teams
@@ -62,7 +66,26 @@ export async function loadRoleData(onProgress?: (text: string) => void): Promise
         businessUnitMode,
         held,
         members,
+        solutions,
     };
+}
+
+/** All of them at once, so that the filter never waits. One without a role would only make the list longer. */
+async function loadSolutions(): Promise<Solution[]> {
+    const [solutions, components] = await Promise.all([
+        queryAll("solutions?$select=solutionid,uniquename,friendlyname,ismanaged&$filter=isvisible eq true"),
+        queryAll(`solutioncomponents?$select=objectid,_solutionid_value&$filter=componenttype eq ${ROLE_COMPONENT}&$orderby=solutioncomponentid`),
+    ]);
+    const roles = new Map<string, Set<string>>();
+    for (const row of components) {
+        const own = roles.get(id(row, "_solutionid_value"));
+        if (own) own.add(id(row, "objectid"));
+        else roles.set(id(row, "_solutionid_value"), new Set([id(row, "objectid")]));
+    }
+    return solutions
+        .filter((row) => text(row, "uniquename") !== "Default" && roles.has(id(row, "solutionid")))
+        .map((row) => ({ id: id(row, "solutionid"), name: (text(row, "friendlyname") || text(row, "uniquename")) + (flag(row, "ismanaged") ? " (managed)" : ""), rootRoleIds: roles.get(id(row, "solutionid"))! }))
+        .sort((left, right) => left.name.localeCompare(right.name));
 }
 
 const HOLDERS = { team: ["teamrolescollection", "teamid", "teamroleid"], user: ["systemuserrolescollection", "systemuserid", "systemuserroleid"] } as const;

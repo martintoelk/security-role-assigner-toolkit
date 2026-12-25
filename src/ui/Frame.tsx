@@ -69,7 +69,9 @@ interface FrameProps {
     connection: Connection;
     /** Name of the scrolling part for screen readers. */
     label: string;
-    /** One line below the title that says what is at stake. */
+    /** What somebody loses, in red below the title. */
+    loss?: string;
+    /** One line below that says what is at stake. */
     text?: string;
     /** What happened since the dialog opened. */
     status?: string;
@@ -80,7 +82,7 @@ interface FrameProps {
 }
 
 /** Every dialog in the same order: question, what is at stake, environment, details, buttons. The focus starts on the question. */
-export function DialogFrame({ title, connection, label, text, status, onClose, buttons, children }: FrameProps) {
+export function DialogFrame({ title, connection, label, loss, text, status, onClose, buttons, children }: FrameProps) {
     const id = useId();
     const dialog = useRef<HTMLDialogElement>(null);
     const question = useRef<HTMLHeadingElement>(null);
@@ -108,6 +110,7 @@ export function DialogFrame({ title, connection, label, text, status, onClose, b
                     {title}
                 </h2>
                 <div id={`${id}text`}>
+                    {loss && <p className="loss">{loss}</p>}
                     {text && <p>{text}</p>}
                     <p className="where">
                         {isProduction(connection) ? <ProductionMark /> : `${connection.environment}: `}
@@ -145,6 +148,8 @@ export interface Reviewed {
     removed: { name: string; note?: string }[];
     /** What stays, as one sentence. */
     kept?: string;
+    /** What is worse than a single line says, such as "No role left". */
+    warning?: string;
 }
 
 /** Nobody reads more, and drawing them would take seconds. */
@@ -163,15 +168,16 @@ export function Review({ list }: { list: readonly Reviewed[] }) {
     );
     return (
         <>
-            {list.slice(0, LIMIT).map(({ id, name, note, added, removed, kept }) => (
+            {list.slice(0, LIMIT).map(({ id, name, note, added, removed, kept, warning }) => (
                 <div key={id}>
                     <h3>
                         {name}
                         <span>{note}</span>
                     </h3>
                     <ul>
-                        {added.map((entry) => line("+", entry))}
+                        {warning && <li className="w">{warning}</li>}
                         {removed.map((entry) => line("−", entry))}
+                        {added.map((entry) => line("+", entry))}
                         {kept && <li className="s">{kept}</li>}
                     </ul>
                 </div>
