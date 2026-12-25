@@ -86,8 +86,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .tools { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 12px 8px; }
 .find { position: relative; flex: 1 0 150px; }
 .find svg { position: absolute; left: 10px; top: 9px; color: var(--ink2); }
-.find input { width: 100%; height: 32px; border: 0; border-radius: 8px; padding: 0 10px 0 31px; background: var(--field); }
-.lead .find input { background: light-dark(#fff, #212329); }
+.find input { width: 100%; height: 32px; border: 1px solid var(--edge); border-radius: 8px; padding: 0 9px 0 30px; background: var(--sheet); text-overflow: ellipsis; }
 .find input::placeholder { color: var(--ink2); opacity: 1; }
 .unitpick { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px 0 12px; border-radius: 8px; background: var(--field); white-space: nowrap; max-width: 100%; }
 .unitpick span { overflow: hidden; text-overflow: ellipsis; max-width: 230px; }
