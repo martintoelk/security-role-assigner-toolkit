@@ -617,7 +617,7 @@ export function Mirror(props: MirrorProps) {
                             id={`${of}-find`}
                             type="search"
                             autoComplete="off"
-                            placeholder={of === "who" && tree ? `Search names, tables, roles` : `Search ${plural(source(of).length, one)}`}
+                            placeholder={of === "who" && tree ? "Search names, tables, roles" : `Search ${plural(source(of).length, one)}${of === "what" && what.from ? ` or ${many(what.from.toLowerCase())}` : ""}`}
                             value={find[of]}
                             onChange={(event) => send({ type: "searched", side: of, text: event.target.value })}
                         />
