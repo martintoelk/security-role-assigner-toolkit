@@ -1,22 +1,16 @@
 import { changesOf, type Item, type Row, type Rows, type Rules } from "../ui/rules";
 import { onePerRole, type BusinessUnitMode, type ChangeAction, type HeldRoles, type SecurityRole, type Target } from "./types";
 
-// Between Dataverse and the screen. There, every copy of a role is a row of its own, because the business unit decides whose data
-// it opens. Only with classic business units a role is one row for all its copies: a team or user can only have the own one.
-
 export interface Operation {
     action: ChangeAction;
     target: Target;
     role: SecurityRole;
-    /** Unknown mode only: the copy in the target's own business unit, to name if Dataverse refuses the picked one. */
     ownCopy?: SecurityRole;
 }
 
 export interface Plan {
     operations: Operation[];
-    /** Left out, because the role has no copy in the target's business unit. */
     withoutCopy: { target: Target; role: SecurityRole }[];
-    /** Classic mode: targets that lose a role and hold one missing from the loaded list, which could be one more copy. */
     unknownRoles: Target[];
 }
 
@@ -89,10 +83,8 @@ export function toRows(held: HeldRoles, { byId, keyOf }: RoleIndex): Rows {
 /** What a new tick gives, and what "Same roles as..." gives instead of a role of the one it copies. */
 export function roleRules(targets: ReadonlyMap<string, Target>, index: RoleIndex, mode: BusinessUnitMode): Rules {
     const unitOf = (id: string) => targets.get(id)!.businessUnitId;
-    // With classic ones a role always is the copy of the team or user.
     if (mode === "classic") return { fresh: (who) => [unitOf(who.id)] };
     return {
-        // A copy is from its own business unit.
         fresh: (_, role) => [index.byId.get(role.id)!.businessUnitId],
         alike: (who, model, roleId) => {
             const role = index.byId.get(roleId)!;

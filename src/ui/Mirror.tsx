@@ -5,36 +5,25 @@ import { arrows, Menu } from "./Menu";
 import { capital, changesOf, countChanges, factOf, full, holders, listed, many, plural, rowOf, same, tally, toggle, wantedRow, withParts, type Change, type Fact, type Item, type Row, type Rows, type Rules, type Side } from "./rules";
 import { dom, fit, isChoice, other, START, step, stopOf, type Filter, type Lists, type ScreenEvent } from "./screen";
 
-// The screen of the Mirror design. Same file in every web tool: change it in the design, not here.
-// What is picked, filtered, sorted and open is in screen.ts, what the ticks mean in rules.ts.
-
 export interface Column {
     header: string;
-    /** CSS width, such as "118px" or "25%". */
     width: string;
     value: (item: Item) => string | number;
-    /** Left out in a small window. */
     isOptional?: boolean;
 }
 
-/** One kind of what is ticked, such as teams or users. The Role Manager has one tab with a tree in it. */
 export interface Tab {
     id: string;
     label: string;
     one: string;
     items: readonly Item[];
     columns: readonly Column[];
-    /** The filter beside the search, such as "All business units". Its values are the groups, in a tree the places. */
     filter?: string;
-    /** What a group is, such as "Business unit". Then it is a column of the list to pick from too. In a tree it is groupName. */
     groupName?: string;
 }
 
-/** A filter that an item can be in several times, such as a solution. The tool keeps what is chosen, because it may have to read what is in it. */
 export interface Scope {
-    /** Tells it apart from the others of its side, such as "solution". */
     id: string;
-    /** Without a choice, such as "All solutions". */
     label: string;
     options: readonly { id: string; name: string }[];
     value: string;
@@ -42,32 +31,25 @@ export interface Scope {
     has: (item: Item) => boolean;
 }
 
-/** What the sentence says about the picked rows. */
 export interface Said {
     side: Side;
     picked: readonly Item[];
     facts: readonly Fact[];
-    /** Only of what is picked. */
     changes: readonly Change[];
 }
 
-/** The verbs, each for one and for several that are picked: ["goes to", "go to"]. */
 type Verb = readonly [string, string];
 export interface Words {
-    /** Before anything is picked: the headline and the line below it. */
     start: { title: string; text: string };
     plus: Record<Side, Verb>;
     less: Record<Side, Verb>;
-    /** In the row: what happens to it. The side is the one that is picked. */
     row: Record<Side, { plus: string; less: string; moved?: string }>;
-    /** The two groups of the list, by what is saved. The side is the one that is picked. */
     groups: Record<Side, (fact: Fact) => string>;
     /**
      * What a row has to do with the picked ones, such as the same business unit. Those come first, with that in the head of their
      * group, and "" is for all others. Undefined: no such groups.
      */
     near?: (item: Item, said: Pick<Said, "side" | "picked">) => string | undefined;
-    /** Head of the group of the others: "other business units". */
     others?: string;
     /** Who loses something by these changes, such as "112 people can lose access". They are not on screen. */
     loss?: (changes: readonly Change[]) => string | undefined;
@@ -75,22 +57,18 @@ export interface Words {
     idle: (said: Said) => string;
     /** The line below: who gains and who loses. loss is written in red, in front. */
     detail: (said: Said) => { loss?: string; text: string };
-    /** Short: with numbers for names, because the headline has one line. Another headline than "[picked] [verb] [ticked]". */
+    /** Short: with numbers for names. Another headline than "[picked] [verb] [ticked]". */
     title?: (said: Said, isShort: boolean) => ReactNode | undefined;
     /** Another word in the row than row.plus and row.less. */
     rowWord?: (fact: Fact, said: Pick<Said, "side" | "picked">) => { text: string; isLoss?: boolean } | undefined;
-    /** For a role that nobody has. */
     nobody: string;
-    /** Head of the column that lists what else a row has, by the side that has the ticks. */
     also: Record<Side, string>;
     /** What a row of "who" says about itself while it is picked from. Without it: "3 roles". */
     holds?: (item: Item, row: Row) => string;
-    /** Heads of the column with that, and with who has a role, in the lists to pick from. */
     counts: Record<Side, string>;
 }
 
 export interface MirrorProps {
-    /** from: what the business unit beside the names is called in the head of its column. groupName: the same for the group, such as "Connector". */
     what: { label: string; one: string; items: readonly Item[]; from?: string; groupName?: string };
     tabs: readonly Tab[];
     saved: Rows;
@@ -98,24 +76,16 @@ export interface MirrorProps {
     onDraft: (draft: Rows) => void;
     rules: Rules;
     words: Words;
-    /** Where a tick comes from, such as the business unit of a role. */
     parts?: { title: string; headers: Record<Side, string>; options: (who: Item, what: Item) => readonly { id: string; name: string }[]; nameOf: (part: string) => string };
-    /** Makes the list a tree: place, group, item. The filters are the kinds of items, such as ["form", "Forms"]. */
     tree?: { kinds: readonly (readonly [one: string, label: string])[]; places: readonly { name: string; item?: Item }[]; groupName: string; states: Record<string, (item: Item, picked: readonly Item[]) => boolean> };
-    /** More filters for each side, beside its search. One without options is left out. */
     scopes?: Partial<Record<Side, readonly Scope[]>>;
-    /** Offers to give the picked rows the same as another one. */
     copyLabel?: string;
-    /** Before anything is loaded, or after a switch: takes the place of both lists. */
     blank?: ReactNode;
     /** More buttons for what is picked, such as one that opens another tool. */
     actions?: (side: Side, picked: readonly Item[]) => ReactNode;
-    /** Why the changes can't be reviewed yet. Stands below the headline. */
     problem?: string;
     onReview: () => void;
-    /** A result or an error, below the sentence. */
     children?: ReactNode;
-    /** What is picked from outside, such as by a tool that called this one. Another key picks again. */
     opening?: { side: Side; ids: readonly string[]; tab?: string; key: string };
 }
 
@@ -134,13 +104,9 @@ const NO_SCOPES: readonly Scope[] = [];
 const isFilter = (kind?: string): kind is Filter => kind === "group" || kind === "state" || Boolean(kind?.startsWith("scope-"));
 /** The values of the filter beside the search. */
 const groupsOf = (items: readonly Item[]) => [...new Set(items.flatMap((item) => item.places ?? [item.group ?? ""]))].filter(Boolean).sort((left, right) => left.localeCompare(right));
-/** A longer list of choices opens with a search. */
 const MENU = 12;
-/** Names of roles in a cell. The count stands in front, because the end of a long list is cut off. */
 const FEW = 3;
-/** Height of a row, for the empty part above when a list is drawn from further down. */
 const ROW = 34;
-// "2 roles" comes before "10 roles". Much faster than localeCompare, which counts with thousands of rows.
 const { compare } = new Intl.Collator(undefined, { numeric: true });
 const byText = (left: string | number, right: string | number) => (typeof left === "number" && typeof right === "number" ? left - right : compare(String(left), String(right)));
 const byName = (left: Item, right: Item) => compare(left.name, right.name) || compare(left.from ?? "", right.from ?? "") || compare(left.group ?? "", right.group ?? "");
@@ -169,8 +135,6 @@ export function Mirror(props: MirrorProps) {
     const [spoken, setSpoken] = useState("");
     const isNarrow = useNarrow();
     const focusNext = useRef<string>();
-    /** How many rows each side would have if all were drawn. */
-    /** All rows of a list as they are on the page, drawn or not. */
     const rowIds = useRef<Record<Side, readonly string[]>>({ what: [], who: [] });
     const panes = useRef<HTMLDivElement>(null);
     const headline = useRef<HTMLHeadingElement>(null);
@@ -195,7 +159,6 @@ export function Mirror(props: MirrorProps) {
             hasParts: (id, side, ids) => Boolean(parts) && ids.some((one) => (side === "what" ? wantedRow(saved, draft, id).has(one) : wantedRow(saved, draft, one).has(id))),
             isApart: byId && ((left, right) => isApart!(byId.get(left)!, byId.get(right)!)),
         };
-        // Of the others only counts whether they are there, or what is in them.
     }, [isBlank, what.items, tabs, rules, tree?.kinds, tree && Object.keys(tree.states).join(), scopeIds.join("\n"), copyLabel, Boolean(parts), saved, draft]);
     const screen = useMemo(() => fit(kept, lists), [kept, lists]);
     const send = (event: ScreenEvent) => setScreen((now) => step(now, event, lists));
@@ -203,7 +166,6 @@ export function Mirror(props: MirrorProps) {
     const menu = open?.type === "menu" ? open : undefined;
     const finder = open?.type === "finder" ? open.kind : undefined;
     const tab = tabs.find((one) => one.id === screen.tab) ?? tabs[0];
-    // What was open over the old lists doesn't come back with the new ones.
     useLayoutEffect(() => {
         if (isBlank) send({ type: "closed" });
     }, [isBlank]);
@@ -219,13 +181,12 @@ export function Mirror(props: MirrorProps) {
     const changed = useMemo(() => ({ what: new Set(changes.map((change) => change.whatId)), who: new Set(changes.map((change) => change.who.id)) }), [changes]);
 
     const source = (of: Side) => (of === "what" ? what.items : tab.items);
-    /** The scopes where something is chosen. What is no longer offered could not be seen or taken back. */
+    /** The scopes where something is chosen and that are still offered. */
     const isSet = (scope: Scope) => scope.options.some((option) => option.id === scope.value);
     const setScopes = (of: Side) => scopesOf(of).filter(isSet);
     const byId = useMemo(() => new Map(what.items.map((item, index) => [item.id, { item, index }])), [what.items]);
-    /** In the order of the list. Goes by the row, because the list can hold thousands. */
+    /** The place of a row in the order of the list. */
     const whatIn = (row: Row) => [...row.keys()].flatMap((id) => byId.get(id) ?? []).sort((left, right) => left.index - right.index).map(({ item }) => item);
-    /** Everything that a row shows, for the search. By what is saved, so that a tick never hides its own row. */
     const texts = useMemo(() => new Map<string, string>(), [what.items, tab, saved]);
     const textOf = (of: Side, item: Item) => {
         let text = texts.get(dom(of, item.id));
@@ -248,14 +209,12 @@ export function Mirror(props: MirrorProps) {
                 }
                 if (!set.every((scope) => scope.has(item))) return false;
                 if (of === "what") return true;
-                // What has no place in the tree can't be ticked by "all shown" either.
                 if (placeNames && !item.places?.some((place) => placeNames.has(place))) return false;
                 if (group && !(item.places ?? [item.group]).includes(group)) return false;
                 return (!kind || item.one === kind) && (!state || !tree || tree.states[state](item, picked));
             });
         };
         const list = { what: seen("what"), who: seen("who") };
-        // The lists to pick from. The other one is sorted with its ticks. All go by what is saved, so that a tick moves no row.
         for (const of of ["what", "who"] as const) {
             if (!isChoice(of, lead)) continue;
             const columns = choiceColumns(of);
@@ -265,19 +224,15 @@ export function Mirror(props: MirrorProps) {
             list[of].sort((left, right) => byFirst(left, right) || byText(values.get(left)!, values.get(right)!) * turn || byName(left, right));
         }
         return list;
-        // choiceColumns only depends on these.
     }, [what.items, tab, find, group, kind, state, lead, picked, tree, scopes, texts, sort, had, words]);
     const isFiltered = (of: Side) => Boolean(find[of].trim() || setScopes(of).length || (of === "who" && (group || kind || state)));
 
     const say = (text: string) => setSpoken((now) => (now === text ? `${text}\u00a0` : text));
 
-    /** Where the keyboard is. A row or button can go away under it, and then the next key would go nowhere. */
     const focused = useRef<HTMLElement>();
-    /** The row that was just asked to be drawn. Asked only once, or a row that never comes would ask without end. */
     const awaited = useRef<string>();
     const isLost = () => document.activeElement === document.body || !document.activeElement;
     useLayoutEffect(() => {
-        // A sorted row can be drawn anew. Then it is another element with the same id.
         const id = focusNext.current ?? (isLost() && focused.current?.isConnected === false ? focused.current.id : undefined);
         focusNext.current = undefined;
         if (id === undefined) return;
@@ -289,20 +244,16 @@ export function Mirror(props: MirrorProps) {
             focusNext.current = awaited.current = id;
             return send({ type: "reached", side: of, at, fromTop: !isChoice(of, lead) || Boolean(tree && of === "who") });
         }
-        // The button of a menu goes with its tick. Then the tick itself is next.
         const next = document.getElementById(id) ?? document.getElementById(id.replace(/^u-/, "")) ?? panes.current?.querySelector<HTMLElement>(`#${lead ? other(lead) : "what"}-rows [tabindex="0"]`) ?? headline.current;
         next?.focus({ preventScroll: true });
         next?.scrollIntoView?.({ block: "nearest" });
     });
-    // A search gives the focus back to where it was. That can have been nowhere.
     const wasOpen = useRef(false);
     useLayoutEffect(() => {
         if (wasOpen.current && !open && isLost()) headline.current?.focus({ preventScroll: true });
         wasOpen.current = Boolean(open);
     }, [open]);
 
-    /* ---- picking ---- */
-    // Another question or another tab starts at the top.
     useLayoutEffect(() => {
         if (lead) panes.current?.querySelector(`#${other(lead)}-rows`)?.scrollTo?.(0, 0);
     }, [lead]);
@@ -315,7 +266,6 @@ export function Mirror(props: MirrorProps) {
         focusNext.current = shown.what.length ? stopOf(shown.what.map((item) => dom("what", item.id)), id) : "what-find";
     };
     const show = (of: Side, item: Item, tabOf?: string) => {
-        // Nothing may hide the row that was asked for.
         for (const scope of setScopes(of)) if (!scope.has(item)) scope.onPick("");
         send({ type: "asked", side: of, ids: [item.id], tab: tabOf });
         focusNext.current = dom(of, item.id);
@@ -333,7 +283,6 @@ export function Mirror(props: MirrorProps) {
         focusNext.current = dom(opening.side, items[0].id);
     }, [opening?.key]);
 
-    /* ---- the side with the ticks ---- */
     const factFor = (item: Item) => factOf(saved, draft, picked, lead!, item);
     const facts = useMemo(() => {
         if (!lead) return [];
@@ -349,17 +298,13 @@ export function Mirror(props: MirrorProps) {
         const isNamed = (fact: Fact) => query.every((word) => fact.item.name.toLocaleLowerCase().includes(word));
         const values = new Map(list.map((fact) => [fact, value(fact)]));
         return list.sort((left, right) => byFirst(left.item, right.item) || (query.length ? Number(isNamed(right)) - Number(isNamed(left)) : 0) || byText(values.get(left)!, values.get(right)!) * (isDown ? -1 : 1) || byName(left.item, right.item));
-        // columnsOf only depends on these.
     }, [saved, draft, picked, lead, shown, sort, isNarrow, tab, rules, words]);
 
-    // Rows are sorted by what is saved, so that a tick never moves its own row. The cells say what will be.
     function alsoOf(fact: Fact, isSaved = false): string {
         const ids = new Set(pickedIds);
         if (lead === "what") {
-            // What it has now of those that take each other's place.
             if (rules.isSwap) return what.items.filter((item) => rowOf(saved, fact.item.id).has(item.id) && picked.some((one) => rules.isSwap!(item, one))).map((item) => item.name).join(", ");
             const row = wantedRow(saved, isSaved ? NONE : draft, fact.item.id);
-            // What everybody has says nothing, so the rare ones go first. The business unit only where it is another one.
             const rare = whatIn(row).filter((item) => tree || !ids.has(item.id)).sort((left, right) => (had.get(left.id)?.length ?? 0) - (had.get(right.id)?.length ?? 0));
             return counted(rare, what.one, find.who, (item) => (item.from === fact.item.group ? item.name : full(item)));
         }
@@ -393,10 +338,9 @@ export function Mirror(props: MirrorProps) {
                 : tree
                   ? []
                   : [{ header: tab.label, width: "88px", className: "num", sortBy: (fact) => countIn(had, fact.item), text: (fact) => countIn(have, fact.item).toLocaleString() }];
-        // In the tree the kind of a row says more than anything else.
         return tree && of === "who" ? [name, ...own.slice(0, 1), ...also, ...own.slice(1)] : [name, ...unit, ...also, ...own, ...from];
     }
-    /** Those of the list to pick from. A function, because the rows are sorted by them further up. */
+    /** Those of the list to pick from. */
     function choiceColumns(of: Side): Choice[] {
         const groupName = of === "who" ? (tree?.groupName ?? tab.groupName) : what.groupName;
         const holds = (item: Item, isSaved = false) => {
@@ -410,7 +354,6 @@ export function Mirror(props: MirrorProps) {
             of === "what" && what.from ? { header: what.from, width: "minmax(0, 42%)", value: (item) => item.from ?? "" } : { header: words.counts[of], width: groupName ? "minmax(0, 27%)" : "minmax(0, 42%)", value: holds, by: of === "what" ? (item) => had.get(item.id)?.length ?? 0 : words.holds ? undefined : (item) => rowOf(saved, item.id).size },
         ];
     }
-    // A function too.
     function countIn(all: ReadonlyMap<string, Item[]>, item: Item) {
         return (all.get(item.id) ?? []).filter((one) => one.one === tab.one).length;
     }
@@ -436,7 +379,6 @@ export function Mirror(props: MirrorProps) {
         say(`${plural(countChanges(rules, changesOf(saved, next, allWho)), "change")} to review.`);
     };
 
-    /* ---- words ---- */
     function wordOf(fact: Fact): { text: string; isLoss?: boolean } {
         const special = words.rowWord?.(fact, { side: lead!, picked });
         if (special) return special;
@@ -457,8 +399,8 @@ export function Mirror(props: MirrorProps) {
     }, [lead, picked, saved, draft, changes, allWho, what.items]);
 
     /**
-     * The headline is always equally high, so that no tick moves the lists. What does not fit says numbers for names. If that is still
-     * too long, it has two small lines from then on, until something else is picked.
+     * What does not fit says numbers for names. If that is still too long, it has two small lines from then on,
+     * until something else is picked.
      */
     const sentenceOf = (isShort: boolean): ReactNode => {
         if (!said || !lead) return words.start.title;
@@ -503,7 +445,6 @@ export function Mirror(props: MirrorProps) {
     };
     const sentence = useMemo(() => ({ long: sentenceOf(false), short: sentenceOf(true) }), [said, words]);
     const [width, setWidth] = useState(0);
-    // Also the text itself: its font can arrive late, and somebody can have set wider spacing.
     const [, setTextWidth] = useState(0);
     useEffect(() => {
         const line = headline.current;
@@ -515,10 +456,7 @@ export function Mirror(props: MirrorProps) {
         observer.observe(line.firstElementChild!);
         return () => observer.disconnect();
     }, [isBlank]);
-    // Tried from the longest on, before anything is painted: 0 all names, 1 numbers, 2 two lines.
     const subject = `${lead ?? ""} ${pickedIds.join()} ${width}`;
-    // By what the sentence is made of, not by the sentence: while an update of the screen waits, React works out the later ones again
-    // each time it draws. Then the sentence is a new object every time, and this would never end.
     const madeOf = [saved, draft, words, what.items, allWho];
     const [fitted, setFitted] = useState<{ madeOf: readonly unknown[]; subject?: string; level: number }>({ madeOf: [], level: 0 });
     const level = fitted.subject === subject && (fitted.level === 2 || madeOf.every((one, index) => one === fitted.madeOf[index])) ? fitted.level : 0;
@@ -527,7 +465,6 @@ export function Mirror(props: MirrorProps) {
         if (line && level < 2 && line.scrollWidth > line.clientWidth + 1) setFitted({ madeOf, subject, level: level + 1 });
     });
     const detail = said ? words.detail(said) : { text: words.start.text };
-    // Where a whole row counts as one change, the rest of it is none that waits.
     const waiting = useMemo(() => {
         if (!said) return changes;
         const own = new Set(said.changes);
@@ -538,7 +475,6 @@ export function Mirror(props: MirrorProps) {
     const elsewhereLoss = waiting.length ? words.loss?.(waiting) : undefined;
     const isReady = total > 0 && !problem;
 
-    // The picked rows and their sentence, once they are on screen.
     const heard = useRef<string>();
     useEffect(() => {
         const now = `${lead ?? ""}${pickedIds.join()}`;
@@ -546,7 +482,6 @@ export function Mirror(props: MirrorProps) {
         heard.current = now;
     }, [lead, pickedIds, facts.length]);
 
-    /* ---- drawing ---- */
     /** What is drawn of the rows. */
     const cut = <T,>(of: Side, rows: readonly T[], idOf: (row: T) => string) => {
         rowIds.current[of] = rows.map(idOf);
@@ -589,7 +524,6 @@ export function Mirror(props: MirrorProps) {
     };
 
     const pane = (of: Side) => {
-        // At first the roles are the sheet to start on, and the other list is there too.
         const role = (lead ? lead === of : of === "who") ? "lead" : "answer";
         const one = of === "what" ? what.one : tab.one;
         const title = label(of);
@@ -652,11 +586,9 @@ export function Mirror(props: MirrorProps) {
         const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
         const total = rowIds.current[of].length;
         if (scrollTop + 2 * clientHeight > scrollHeight) send({ type: "grown", side: of, total });
-        // Far into the empty part above, the rows of that place are drawn. Close to it, some more.
         const above = first[of] * ROW;
         if (scrollTop + clientHeight < above) {
             const at = Math.floor((scrollTop + clientHeight / 2) / ROW);
-            // The keyboard goes along, because the row that had it is no longer drawn.
             if (event.currentTarget.contains(document.activeElement)) {
                 focusNext.current = rowIds.current[of][at];
                 send({ type: "moved", side: of, to: focusNext.current });
@@ -679,7 +611,6 @@ export function Mirror(props: MirrorProps) {
             {text}
         </button>
     );
-    /** Ticks that the filters hide. Without them the list would look as if there were no more. */
     const hiddenOn = (() => {
         if (!said || !lead || !isFiltered(other(lead))) return 0;
         const seen = new Set(shown[other(lead)]);
@@ -819,7 +750,6 @@ export function Mirror(props: MirrorProps) {
         </colgroup>
     );
     const bulk = (list: readonly Fact[], id: string) =>
-        // Nobody wants the same role from every business unit.
         new Set(list.map((fact) => fact.item.name)).size < list.length && list.some((fact) => fact.item.from) ? undefined : (
         <button type="button" className="link" id={`bulk-${id}`} onClick={() => changeAll(list)}>
             {list.every((fact) => fact.on === picked.length) ? "Untick" : "Tick"} all {list.length.toLocaleString()} shown
@@ -921,7 +851,6 @@ export function Mirror(props: MirrorProps) {
                     </tr>
                 ),
             });
-        // By another column than the name it is one list, with everything in it once.
         if (sorted) for (const fact of [...facts].sort(byColumn)) if (!group || fact.item.places?.includes(group)) entry(fact, dom("who", fact.item.id), 1, null);
         const inside = new Map<string, Fact[]>();
         for (const fact of facts)
@@ -932,7 +861,6 @@ export function Mirror(props: MirrorProps) {
                 else inside.set(place, [fact]);
             }
         const places = tree!.places.map((place, index) => ({ ...place, index }));
-        // The last ones can be a rest, such as "In no app". So they are turned around and not sorted.
         if (turn < 0) places.reverse();
         if (!sorted) places.forEach(({ name, item, index }) => {
             if (group && group !== name) return;
@@ -988,8 +916,7 @@ export function Mirror(props: MirrorProps) {
         );
     }
 
-    /* ---- mouse and keyboard ---- */
-    /** The lists have changed their width, so names wrap at other places. */
+    /** The lists have changed their width. */
     const settled = (event: { target: EventTarget }) => event.target === panes.current && document.activeElement?.closest(".rows") && document.activeElement.scrollIntoView?.({ block: "nearest" });
     const paneOf = (target: EventTarget) => (target as Element).closest<HTMLElement>(".pane")?.id as Side | undefined;
     const itemOf = (of: Side, id?: string) => source(of).find((item) => item.id === id);
@@ -1084,7 +1011,6 @@ export function Mirror(props: MirrorProps) {
             if (item) show(of, item);
         }
     };
-    // Keys for the whole tool. A dialog or an open menu has its own.
     const onKeys = useRef<(event: globalThis.KeyboardEvent) => void>();
     onKeys.current = (event) => {
         if (menu || blank || document.querySelector("dialog[open], [role=dialog], [role=alertdialog], .busy")) return;
@@ -1118,7 +1044,6 @@ export function Mirror(props: MirrorProps) {
         return () => document.removeEventListener("keydown", listen);
     }, []);
 
-    /* ---- menus ---- */
     /** isOn: whether it is chosen. Without it, it only does something. */
     const menuItem = (role: string, label: string, isOn: boolean | undefined, onPick: () => void) => (
         <button type="button" role={role} aria-checked={isOn} key={label} onClick={onPick}>
@@ -1168,7 +1093,6 @@ export function Mirror(props: MirrorProps) {
                         }, draft);
                         onDraft(next);
                         say(`${plural(countChanges(rules, changesOf(saved, next, allWho)), "change")} to review.`);
-                        // Without any business unit the tick is gone, and with it the button of this menu.
                         if (!pairs.some((pair) => wantedRow(saved, next, pair.who.id).has(pair.what.id))) closeMenu();
                     });
                 })}

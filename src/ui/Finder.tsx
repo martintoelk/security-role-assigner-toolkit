@@ -6,7 +6,6 @@ import { useModal } from "./modal";
 export interface Hit {
     item: Item;
     note: string;
-    /** The list it is in. Not set for a role or connection. */
     tab?: string;
 }
 
@@ -16,7 +15,6 @@ export function Finder({ id, title, hits, onHit, onClose }: { id: string; title:
     const [query, setQuery] = useState("");
     const [at, setAt] = useState(0);
     const shown = useMemo(() => {
-        // "sales europe" finds the role Salesperson of the business unit Europe.
         const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
         const found: Hit[] = [];
         for (const hit of hits) {

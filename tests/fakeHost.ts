@@ -6,12 +6,10 @@ export const guid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart
 const BU_NAME = "_businessunitid_value@OData.Community.Display.V1.FormattedValue";
 export const businessUnit = (n: number, name: string) => ({ _businessunitid_value: guid(n), [BU_NAME]: name });
 
-/** In-memory stand-in for the ToolBox host. Answers only the entity sets this tool reads and throws on anything else. */
 export class FakeHost {
     sets: Record<string, Row[]> = { teams: [], systemusers: [], roles: [], teamrolescollection: [], systemuserrolescollection: [], teammemberships: [], solutions: [], solutioncomponents: [], organizations: [{ orgdborgsettings: "<OrgSettings />" }] };
     pageSize = 5000;
     requests: string[] = [];
-    /** Entity sets that can't be read. */
     denied: string[] = [];
     writes: unknown[][] = [];
     /** Return a message to refuse a write. Gets the target id and the role id. */

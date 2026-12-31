@@ -19,10 +19,8 @@ export const leftOut = ({ withoutCopy, unknownRoles }: Plan) => [
 
 export interface Question {
     title: string;
-    /** Who can lose something. Stands out. Not set if nobody does. */
     loss?: string;
     text: string;
-    /** What makes this change bigger or riskier than it looks. */
     warnings: string[];
     notes: string[];
     changes: Reviewed[];
@@ -61,7 +59,6 @@ export function question({ plan, who, saved, held, index, mode }: { plan: Plan; 
                 note: [item.group, item.one === "team" && item.people !== undefined && plural(item.people, "person")].filter(Boolean).join(", "),
                 added: lines("add"),
                 removed: lines("remove"),
-                // By what Dataverse holds, with the roles that this tool can't show.
                 warning: withWritten(held, own).get(item.id)!.size ? undefined : "No role left",
                 kept: kept.length ? `Keeps ${few(kept)}` : undefined,
             };

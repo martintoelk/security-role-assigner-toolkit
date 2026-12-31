@@ -3,15 +3,11 @@ import { NOTHING, step, type Sheet, type SheetEvent, type SheetRules } from "../
 import type { Result } from "../src/ui/Result";
 import { ON, rebase, type Rows } from "../src/ui/rules";
 
-// Same file in the Role Assigner and the Role Manager.
-
-/** What one environment holds: the roles of "x" as letters. gone: no longer in the lists. */
 interface Data {
     environment: string;
     roles: string;
     gone: string;
 }
-/** A question remembers what it was asked about. */
 interface Question {
     data?: Data;
     draft: Rows;
@@ -91,7 +87,6 @@ describe("the sheet, in every order of events", () => {
             if (!to.draft.size || event.type === "edited") continue;
             const [before, wanted, now, after] = [RULES.rowsOf(from.data!), from.draft, RULES.rowsOf(to.data!), to.draft].map((all) => new Set(all.get("x")?.keys()));
             for (const id of ["a", "b"].filter((one) => !to.data!.gone.includes(one))) {
-                // What the user changed is as they want it. Everything else is as it was read.
                 const isChanged = from.draft.size > 0 && before.has(id) !== wanted.has(id);
                 expect(after.has(id)).toBe(isChanged ? wanted.has(id) : now.has(id));
             }
@@ -102,7 +97,6 @@ describe("the sheet, in every order of events", () => {
         for (const { from, event, to } of steps) {
             if (event.type === "read" && from.data?.environment !== event.data.environment) expect(to).toBe(from);
             if (event.type === "switched") expect([to.data, to.draft.size, to.question]).toEqual([undefined, 0, undefined]);
-            // Behind an open question nothing can be edited.
             if (event.type === "edited" && from.question) expect(to).toBe(from);
         }
     });

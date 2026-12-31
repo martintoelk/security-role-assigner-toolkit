@@ -2,9 +2,6 @@ import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } f
 import { Icon } from "./Icon";
 import { useModal } from "./modal";
 
-// The parts around the two lists that every tool has. Same file in every web tool: change it in the design, not here.
-
-/** The environment that something is about. */
 export interface Connection {
     name: string;
     url: string;
@@ -24,7 +21,7 @@ export const ProductionBand = ({ connection }: { connection?: Connection }) =>
     ) : null;
 
 /** Always on top, and always the same: name of the tool, environment, options of the tool, Load / Refresh. */
-export function Header({ title, connection, isEmpty, onLoad, children }: { title: string; connection?: Connection; /** Nothing is loaded yet: then loading is the next step. */ isEmpty?: boolean; onLoad: () => void; children?: ReactNode }) {
+export function Header({ title, connection, isEmpty, onLoad, children }: { title: string; connection?: Connection; isEmpty?: boolean; onLoad: () => void; children?: ReactNode }) {
     return (
         <header>
             <ProductionBand connection={connection} />
@@ -51,7 +48,6 @@ export type Tone = "error" | "warning" | "done" | "info";
  */
 export function Message({ tone, children }: { tone: Tone; children: ReactNode }) {
     const line = useRef<HTMLParagraphElement>(null);
-    // In braces: newer browsers return a promise here, and React would call it as the clean-up.
     useEffect(() => {
         line.current?.scrollIntoView?.({ block: "nearest" });
     }, []);
@@ -65,15 +61,10 @@ export function Message({ tone, children }: { tone: Tone; children: ReactNode })
 
 interface FrameProps {
     title: string;
-    /** The environment that the question or the result is about. */
     connection: Connection;
-    /** Name of the scrolling part for screen readers. */
     label: string;
-    /** What somebody loses, in red below the title. */
     loss?: string;
-    /** One line below that says what is at stake. */
     text?: string;
-    /** What happened since the dialog opened. */
     status?: string;
     /** Left out for a dialog that Escape may not close. */
     onClose?: () => void;
@@ -96,11 +87,9 @@ export function DialogFrame({ title, connection, label, loss, text, status, onCl
                 event.preventDefault();
                 onClose?.();
             }}
-            // Chrome closes a dialog by itself when Escape is pressed twice. Whether it is open is decided here.
             onKeyDown={(event) => {
                 if (event.key !== "Escape") return;
                 event.preventDefault();
-                // The tool below has a meaning for Escape too.
                 event.stopPropagation();
                 onClose?.();
             }}
@@ -139,20 +128,16 @@ export const ApplyButton = ({ connection, ...rest }: ButtonHTMLAttributes<HTMLBu
     </button>
 );
 
-/** Before and after of one team, form or flow. */
 export interface Reviewed {
     id: string;
     name: string;
     note: string;
     added: { name: string; note?: string }[];
     removed: { name: string; note?: string }[];
-    /** What stays, as one sentence. */
     kept?: string;
-    /** What is worse than a single line says, such as "No role left". */
     warning?: string;
 }
 
-/** Nobody reads more, and drawing them would take seconds. */
 const LIMIT = 500;
 
 export function Review({ list }: { list: readonly Reviewed[] }) {
@@ -187,7 +172,6 @@ export function Review({ list }: { list: readonly Reviewed[] }) {
     );
 }
 
-/** One line of a result. A change says in front if access is given or taken. */
 export type Line = string | { change: "gain" | "loss"; text: string };
 
 export const Lines = ({ lines }: { lines: readonly Line[] }) => (
@@ -226,15 +210,10 @@ export const Notes = ({ warnings, notes }: { warnings: readonly string[]; notes:
 );
 
 interface BusyProps {
-    /** What is running, such as "Applying". */
     label: string;
-    /** Name of the environment it is about. */
     environment?: string;
-    /** What the user has to know while it runs, for example that an answer takes long. */
     note?: string;
-    /** item: what is being changed right now. */
     progress?: { completed: number; total: number; left?: string; item?: string };
-    /** Stops or cancels. isWaiting: it was pressed and waits for the change that is already on its way. */
     action?: { label: string; onClick: () => void; isWaiting?: boolean };
 }
 

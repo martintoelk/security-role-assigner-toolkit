@@ -1,18 +1,13 @@
 import { useState } from "react";
 import { DialogFrame, Lines, Message, type Connection, type Line, type Tone } from "./Frame";
 
-// What happened. Same file in every web tool: change it in the design, not here.
-
 export interface Summary {
     title: string;
     text: string;
-    /** done only if everything was saved. warning: stopped, or not known. error: something failed. */
     tone: Exclude<Tone, "info">;
-    /** The tone marks the head of a section that needs attention. */
     sections: { title: string; lines: Line[]; tone?: Tone }[];
 }
 
-/** A result on screen. Its connection is the one that was changed. The tool can be connected to another one by now. */
 export interface Result {
     summary: Summary;
     connection: Connection;
@@ -24,7 +19,6 @@ export interface Result {
 export function explain(error: string): string {
     const privilege = /missing (prv\w+) privilege/i.exec(error)?.[1];
     if (!privilege) return error;
-    // What the change was about can stand in front of the code. It stays in front.
     const code = Math.max(0, error.search(/0x[0-9a-f]{8}/i));
     return `${error.slice(0, code)}You don't have the privilege for this (${privilege}). Dataverse says: ${error.slice(code)}`;
 }
@@ -69,10 +63,7 @@ export function ResultDialog({ result, onClose }: { result: Result; onClose: () 
     );
 }
 
-/**
- * What stays on screen after a result is closed: what happened and where, until the next change or load.
- * One closing Enter must not make a failure look like a success. It takes the place of a "Last result" button.
- */
+/** What stays on screen after a result is closed: what happened and where, until the next change or load. */
 export function ResultLine({ result, onShow }: { result: Result; onShow: (button: HTMLButtonElement) => void }) {
     return (
         <Message tone={result.summary.tone} key={result.when}>

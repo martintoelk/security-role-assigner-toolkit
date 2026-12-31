@@ -2,11 +2,8 @@ import type { Operation } from "../domain/assignments";
 import type { BusinessUnitMode, HeldRoles, RoleData, SecurityRole, Solution, Target, TargetType } from "../domain/types";
 import { flag, formatted, id, isRefusal, message, queryAll, text, withDoubt, type Row } from "./query";
 
-/** Targets per request when reading held roles. Keeps the URL well below the limit. */
 const TARGETS_PER_REQUEST = 50;
-/** The component type of a security role in a solution. */
 const ROLE_COMPONENT = 20;
-/** Requests running at the same time when reading held roles. */
 const PARALLEL = 5;
 
 const byName = (left: { name: string; businessUnitName: string }, right: { name: string; businessUnitName: string }) =>
@@ -19,13 +16,11 @@ const listed = (row: Row, key: string, name: string) => ({
     businessUnitName: formatted(row, "_businessunitid_value"),
 });
 
-/** Reads the undocumented EnableOwnershipAcrossBusinessUnits setting. Without read access the mode is unknown, which must not block the tool. */
+/** Reads the undocumented EnableOwnershipAcrossBusinessUnits setting. Without read access the mode is unknown. */
 export async function loadBusinessUnitMode(): Promise<BusinessUnitMode> {
     try {
         const [organization] = await queryAll("organizations?$select=orgdborgsettings");
         const settings = organization ? text(organization, "orgdborgsettings") : "";
-        // Dataverse may leave out the value instead of refusing when the user may not read it. Calling
-        // that classic would add and remove copies that nobody picked.
         if (!settings.trim()) return "unknown";
         return /<EnableOwnershipAcrossBusinessUnits[^>]*>\s*(true|1)\s*</i.test(settings) ? "modernized" : "classic";
     } catch {
@@ -40,15 +35,12 @@ export async function loadRoleData(onProgress?: (text: string) => void): Promise
         onProgress?.(`Loading... ${counts.teams.toLocaleString()} teams, ${counts.users.toLocaleString()} users, ${counts.roles.toLocaleString()} roles, ${counts.assignments.toLocaleString()} assignments so far`);
     };
     const [teams, users, roles, businessUnitMode, held, members, solutions] = await Promise.all([
-        // Type 1 is an access team, which can't hold security roles.
         queryAll("teams?$select=name,_businessunitid_value,teamtype,description&$filter=teamtype ne 1", progress("teams")),
         queryAll("systemusers?$select=fullname,_businessunitid_value,isdisabled", progress("users")),
         queryAll("roles?$select=name,_businessunitid_value,_parentrootroleid_value", progress("roles")),
         loadBusinessUnitMode(),
         loadAssignments(progress("assignments")),
-        // Only for the head count, so it must not block the tool.
         loadMembers().catch(() => undefined),
-        // Only for a filter.
         loadSolutions().catch(() => undefined),
     ]);
     return {
@@ -70,7 +62,7 @@ export async function loadRoleData(onProgress?: (text: string) => void): Promise
     };
 }
 
-/** All of them at once, so that the filter never waits. One without a role would only make the list longer. */
+/** All solutions with a role. */
 async function loadSolutions(): Promise<Solution[]> {
     const [solutions, components] = await Promise.all([
         queryAll("solutions?$select=solutionid,uniquename,friendlyname,ismanaged&$filter=isvisible eq true"),
@@ -135,15 +127,12 @@ export async function loadHeldRoles(type: TargetType, targetIds: string[], onPro
 
 export interface ChangeResult {
     operation: Operation;
-    /** What went wrong. Not set if the change went through. */
     error?: string;
-    /** Set with error: nobody knows whether the change was saved. */
     isUnknown?: boolean;
 }
 
 export interface ChangeLog {
     results: ChangeResult[];
-    /** Why the run ended early. Changes made until then stay. */
     stopped?: string;
 }
 
@@ -156,7 +145,7 @@ interface ApplyOptions {
     signal?: AbortSignal;
 }
 
-/** Applies planned changes one at a time, so each has its own result. One failure doesn't stop the rest. */
+/** Applies planned changes one at a time. One failure doesn't stop the rest. */
 export async function applyOperations(operations: Operation[], { checkBeforeWrite, isValid, onProgress, signal }: ApplyOptions): Promise<ChangeLog> {
     const results: ChangeResult[] = [];
     for (const operation of operations) {
@@ -167,7 +156,6 @@ export async function applyOperations(operations: Operation[], { checkBeforeWrit
             return { results, stopped: message(cause) };
         }
         const { action, target, role } = operation;
-        // Another business unit for the same role is given first. If that went wrong, the old one stays, or the role would be gone.
         if (action === "remove" && results.some((other) => other.error && other.operation.action === "add" && other.operation.target.id === target.id && other.operation.role.rootRoleId === role.rootRoleId)) {
             results.push({ operation, error: "Not taken away, because the same role from the other business unit could not be given." });
             onProgress?.(results.length);
@@ -175,16 +163,11 @@ export async function applyOperations(operations: Operation[], { checkBeforeWrit
         }
         const stopped = `Stopped, because the connection was switched. Please check ${target.name} and the role ${role.name} in both environments.`;
         const failure = await write(operation).then(() => undefined, (cause) => ({ cause }));
-        // The host picks the connection when it handles a request, so a switch at that very moment can
-        // send the write to the other environment. That can't be prevented from here, only noticed.
         if (!isValid()) {
             results.push({ operation, error: "The connection was switched while this was being sent. It may have reached the other environment.", isUnknown: true });
             return { results, stopped };
         }
-        // The answer can get lost after Dataverse has saved the change, so look before calling it an error.
-        // Only a role that is there proves anything: one that is missing can also be hidden from this user.
         const isThere = failure && action === "add" && (await holds(operation));
-        // Without a valid connection the look may have seen the other environment, so it says nothing.
         if (!failure || (isThere && isValid())) results.push({ operation });
         else if (isRefusal(failure.cause)) results.push({ operation, error: message(failure.cause) });
         else results.push({ operation, error: withDoubt(failure.cause), isUnknown: true });

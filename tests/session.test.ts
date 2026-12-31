@@ -2,21 +2,13 @@ import { describe, expect, it } from "vitest";
 import { EMPTY, isValid, mayStart, step, type JobKind, type Session } from "../src/domain/session";
 import { isSwitch } from "../src/ui/useHost";
 
-/**
- * The machine together with a host whose connection can change at any time. Every reachable order of
- * events is tried, up to the limits below. The host answers a request with the connection it has when
- * it handles it, and events and answers arrive in the order they were sent, as in ToolBox 1.2.9.
- */
 interface World {
     session: Session;
     host: "A" | "B";
     switches: number;
     wire: ("event" | { ticket: number; env: string; write: boolean })[];
-    /** On their way to the host. It may take any time, or never handle them. */
     requests: { ticket: number; write: boolean }[];
-    /** Environments that the running job has read from. */
     read: string[];
-    /** Environment of the rows on screen. */
     rows?: string;
     writes: number;
     strays: number;
@@ -41,7 +33,6 @@ function* next(world: World): Generator<World> {
         else if (message.ticket !== session.ticket || !session.job) yield { ...world, wire: rest };
         else yield { ...world, wire: rest, session: session.job.kind === "load" && isValid(session, message.ticket) && message.env !== world.rows ? step(session, { type: "outdated" }) : session, read: [...new Set([...world.read, message.env])], reported: world.reported + Number(message.write && !isValid(session, message.ticket)) };
     }
-    // The user cancels, whatever is still on its way.
     if (session.job && session.job.kind !== "write") yield { ...world, session: step(session, { type: "end", ticket: session.ticket, done: false }), read: [] };
     if (session.ticket < MAX_JOBS)
         for (const kind of KINDS) if (mayStart(session, kind)) yield { ...world, session: step(session, { type: "start", kind }), read: [] };
@@ -78,20 +69,15 @@ describe("every reachable order of events", () => {
             const { session, rows, wire, host, requests } = world;
             phases.add(session.phase);
             strays = Math.max(strays, world.strays);
-            // Rows are from one environment. (Not "A,B".)
             if (rows) expect(rows).toHaveLength(1);
-            // Usable rows are from the host's connection, unless the news is still on its way.
             if (session.phase === "ready" && !wire.includes("event")) expect(rows).toBe(host);
             if (session.job?.valid && session.job.kind !== "load") expect(session.phase).toBe("ready");
             expect(world.strays).toBeLessThanOrEqual(1);
-            // Once its answer is there, a stray write has been noticed.
             if (world.strays && ![...requests, ...wire].some((message) => message !== "event" && message.write)) expect(world.reported).toBe(1);
-            // While a write is on its way nothing else runs. Nothing but a write can lock the tool after a switch.
             if (requests.some((request) => request.write)) expect(session.job?.kind).toBe("write");
             if (session.phase === "stale" && session.job?.kind !== "write" && !session.job?.valid) expect(mayStart(session, "load")).toBe(true);
         });
         expect(phases).toEqual(new Set(["empty", "ready", "stale"]));
-        // The host can't pin a write to a connection, so this one stays possible.
         expect(strays).toBe(1);
         expect(count).toBeGreaterThan(1000);
     });

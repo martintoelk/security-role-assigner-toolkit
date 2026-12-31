@@ -12,9 +12,7 @@ let active: string;
 let environments: Record<string, FakeHost>;
 let listeners: ((event: unknown, payload: unknown) => void)[];
 let root: Root;
-/** What the tool put on the clipboard. */
 let copied: string;
-/** Either what a stopped job says, or the lists after a switch. */
 const CHANGED = /The connection (has )?changed/;
 /** Where the user saves a file, and what happens meanwhile. */
 let saveFile: () => string | undefined;
@@ -71,7 +69,6 @@ beforeEach(async () => {
             utils: { getCurrentTheme: async () => "light", copyToClipboard: async (text: string) => void (copied = text) },
         },
     });
-    // As in Chromium 159, which returns a promise. An effect that hands it on to React crashes the tool.
     Element.prototype.scrollIntoView = (() => Promise.resolve()) as never;
     document.body.innerHTML = '<div id="root"></div>';
     root = createRoot(document.getElementById("root")!);
@@ -190,7 +187,6 @@ const alertText = () => [...document.querySelectorAll("[role=alert]")].map((elem
 
 it("notices that the connection was switched away and back while it read the current roles", async () => {
     await ask();
-    // By the time the host answers the question for the connection, it is the first one again.
     const { connections } = window.toolboxAPI;
     const real = connections.getActiveConnection;
     connections.getActiveConnection = () => Promise.resolve().then(real);
@@ -262,7 +258,6 @@ it("shows a problem until it is closed, and only one line when all went well", a
     await press("dialog button", "Close");
     expect(dialog()).toBeNull();
     expect(document.querySelector(".message.error")!.textContent).toContain("Saved 1 of 2 changes, 1 failed. Env a");
-    // What failed is still there to try again.
     environments.a.refuse = () => undefined;
     await click("Review 1 change");
     expect(dialog()!.textContent).toContain("Give Salesperson to Second team of a?");
@@ -315,7 +310,6 @@ it("clears rows, ticks and changes after a switch, and says how to go on", async
     await settle();
     expect(document.querySelectorAll("[role=option], [role=checkbox]")).toHaveLength(0);
     expect(page()).toContain("The connection changed to Env b. Click Load / Refresh.");
-    // The ids are the same in both environments, so a tick that stayed would show.
     await click("Load / Refresh");
     expect(roleRows()).toHaveLength(1);
     expect(document.querySelectorAll("[role=option][aria-selected=true]")).toHaveLength(0);
@@ -327,7 +321,6 @@ it("starts the question on its title, so that Enter changes nothing", async () =
     expect(document.activeElement!.textContent).toBe("Give Salesperson to 2 teams?");
     await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(dialog()).toBeNull();
-    // Escape closed the question only.
     expect(page()).toContain("Salesperson goes to 2 teams");
     expect(environments.a.writes).toEqual([]);
 });
@@ -375,11 +368,9 @@ it("takes a role away, and writes only what is still needed", async () => {
     await click("First team of a");
     await click("Second team of a");
     expect(page()).toContain("Salesperson leaves 2 teams");
-    // Somebody else was faster with the second one, and gave the first one another role.
     environments.a.sets.teamrolescollection = [holds(1), { teamid: guid(1), roleid: guid(99) }];
     await click("Review 2 changes");
     expect(dialog()!.textContent).toContain("Take Salesperson from First team of a?3 people can lose access.There is no undo.");
-    // The other role is not in the list, but it is there.
     expect(dialog()!.textContent).not.toContain("No role left");
     await press("dialog button", "Apply to");
     expect(environments.a.writes).toEqual([["disassociate", "team", guid(1), "teamroles_association", guid(10)]]);
@@ -439,7 +430,6 @@ it("lists only the roles of the solution that was chosen, with every copy, and k
     expect(roleRows().map((row) => row.textContent)).toEqual(both);
     await click("Load / Refresh");
     expect(roleRows().map((row) => row.textContent)).toEqual(both);
-    // Without the solution there is nothing left to filter by, and nobody could take the filter off.
     environments.a.sets.solutions = [];
     await click("Load / Refresh");
     expect(roleRows()).toHaveLength(3);

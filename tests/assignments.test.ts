@@ -97,7 +97,6 @@ describe("the same roles as another one", () => {
     it("are always the own copies with classic business units", () => {
         const unitOf = (id: string) => roles.find((role) => role.id === id)!.businessUnitId;
         for (const { unit, own, model, mine, after } of cases("classic")) {
-            // Dataverse allows nothing else there.
             if (model.some((id) => unitOf(id) !== unit)) continue;
             for (const id of after) expect(mine.includes(id) || unitOf(id) === own).toBe(true);
         }

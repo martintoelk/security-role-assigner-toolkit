@@ -1,14 +1,11 @@
 import type { Words } from "./Mirror";
 import { few, full, heads, listed, ON, people, plural, rowOf, tally, type Item, type Row, type Rows, type Rules } from "./rules";
 
-// What a tick means in each add-on, and how it is said. Same file in every web tool: change it in the design, not here.
-
 const NAMES = { countsOnly: true };
 const had = (facts: readonly { on: number; item: Item }[]) => tally(facts.filter((fact) => fact.on).map((fact) => fact.item), NAMES);
 /** Names keep their first letter. */
 const unique = <T,>(items: T[]) => [...new Set(items)];
 
-/* ---- Role Assigner: security roles for teams and users ---- */
 export const assignerWords: Words = {
     start: { title: "Pick a role", text: "Then tick the teams and users that should have it. You can also start with one of them. Nothing is written before you review it." },
     near: (item, { side, picked }) => {
@@ -43,12 +40,9 @@ export const assignerWords: Words = {
     counts: { what: "Given to", who: "Roles" },
 };
 
-/* ---- Role Manager: who sees apps, forms, views and dashboards ---- */
 export const EVERYONE = "Everyone";
-/** Everyone and single roles exclude each other. Without any role left it is as open as it was before. */
 export const managerRules: Rules = {
     tick: (row: Row, saved: Row, what, isOn) => {
-        // To take away what isn't there must not touch anything else.
         if (!isOn && !row.has(what.id)) return row;
         if (what.id === EVERYONE) return isOn ? new Map([[EVERYONE, ON]]) : saved.has(EVERYONE) ? new Map() : saved;
         const next = new Map(row);
@@ -58,7 +52,6 @@ export const managerRules: Rules = {
         } else next.delete(what.id);
         return next.size === 0 && saved.has(EVERYONE) ? saved : next;
     },
-    // Nobody is shut out who was let in meanwhile, and nobody new is needed beside everyone.
     settle: (row) => (row.has(EVERYONE) ? new Map([[EVERYONE, ON]]) : row),
     count: () => 1,
     isApart: (left, right) => left.id === EVERYONE || right.id === EVERYONE,
@@ -72,7 +65,6 @@ export const managerProblem = (draft: Rows, items: readonly Item[]) => {
 };
 export const managerWords = (saved: Rows, draft: Rows, nameOf: (role: string) => string): Words => {
     const roles = (item: Item) => [...(draft.get(item.id) ?? rowOf(saved, item.id)).keys()];
-    // With many roles only the difference says anything: "opens to Basic User".
     const saysDifference = (picked: readonly Item[]) => picked.some((item) => roles(item).length > 3 && !rowOf(saved, item.id).has(EVERYONE));
     return {
         start: { title: "Pick a role", text: "Then tick the apps, forms, views and dashboards it should see. You can also start with one of them. Nothing is written before you review it." },
@@ -88,7 +80,6 @@ export const managerWords = (saved: Rows, draft: Rows, nameOf: (role: string) =>
             const isEveryone = (side === "what" ? picked[0].id : fact.item.id) === EVERYONE;
             if (isEveryone) return fact.plus ? { text: "opens to everyone" } : fact.less ? { text: "closes for everyone else", isLoss: true } : undefined;
             const isOpen = side === "what" && rowOf(saved, fact.item.id).has(EVERYONE);
-            // Without a tick, but visible.
             return !isOpen ? undefined : fact.plus ? { text: "closes for everyone else", isLoss: true } : fact.on ? undefined : { text: ["open to everyone", fact.item.mark ?? fact.item.hint].filter(Boolean).join(", "), isLoss: Boolean(fact.item.mark) };
         },
         title: ({ side, picked, changes }, isShort) => {
@@ -118,7 +109,6 @@ export const managerWords = (saved: Rows, draft: Rows, nameOf: (role: string) =>
         detail: ({ side, picked, changes }) => {
             const closed = closing(saved, draft, unique(changes.map((change) => change.who)));
             if (closed.length) return { loss: `${tally(closed)} ${closed.length === 1 ? "closes" : "close"} for everybody else.`, text: `Today everyone can see ${closed.length === 1 ? "it" : "them"}.` };
-            // The headline says for whom it is open then, but not who loses it.
             const gone = side === "who" && !saysDifference(picked) ? unique(changes.filter(({ who, isAdded }) => !isAdded && !draft.get(who.id)?.has(EVERYONE)).map((change) => change.whatId)) : [];
             if (gone.length) return { loss: `${few(gone.map(nameOf), 2)} will no longer see ${picked.length > 1 ? "some of them" : "it"}.`, text: "This does not protect the data." };
             const after = side === "who" && picked.length === 1 && changes.length ? draft.get(picked[0].id)?.size : 0;
@@ -131,7 +121,7 @@ export const managerWords = (saved: Rows, draft: Rows, nameOf: (role: string) =>
         holds: (item, row) => `${item.one}, ${row.has(EVERYONE) ? "everyone" : plural(row.size, "role")}`,
     };
 };
-/** The filters of the tree. All but "Has changes" look at what is saved, so that a tick never hides its own row. */
+/** The filters of the tree. All but "Has changes" look at what is saved. */
 export const managerStates = (saved: Rows, draft: Rows): Record<string, (item: Item, picked: readonly Item[]) => boolean> => {
     const has = (item: Item, picked: readonly Item[]) => picked.some((role) => rowOf(saved, item.id).has(role.id));
     const isOpen = (item: Item) => rowOf(saved, item.id).has(EVERYONE);
@@ -144,27 +134,22 @@ export const managerStates = (saved: Rows, draft: Rows): Record<string, (item: I
     };
 };
 
-/* ---- Connection Mover: connections for flows and agents ---- */
 /** A flow has exactly one connection for each connector. typeOf: the connector of a connection. */
 export const moverRules = (typeOf: (connection: string) => string | undefined): Rules => ({
     tick: (row, saved, what, isOn) => {
         const isSame = (id: string) => typeOf(id) === typeOf(what.id);
         const before = [...saved.keys()].find(isSame);
-        // It doesn't use this connector at all, or it would be left without a connection.
         if (!before || (!isOn && (before === what.id || !row.has(what.id)))) return row;
         const next = new Map([...row].filter(([id]) => !isSame(id)));
         return next.set(isOn ? what.id : before, ON);
     },
-    // Starts from what it has now: it can have moved meanwhile, or no longer use the connector.
     settle: (_row, next, added) => added.reduce<Row>((row, id) => ([...next.keys()].some((has) => typeOf(has) === typeOf(id)) ? new Map([...row].filter(([has]) => typeOf(has) !== typeOf(id))).set(id, ON) : row), next),
-    // One that moves away is the other half of one that moves here.
     count: (changes) => Math.max(...[true, false].map((isAdded) => changes.filter((change) => change.isAdded === isAdded).length)),
     isSwap: (left, right) => typeOf(left.id) === typeOf(right.id),
 });
 export const moverWords = (notAllowed: number): Words => ({
     start: { title: "Pick a connection", text: "Then tick the flows and agents that should use it. You can also start with one of them. Nothing is written before you review it." },
     plus: { what: ["takes over", "take over"], who: ["moves to", "move to"] },
-    // Where it moves to says enough.
     less: { what: ["gives up", "give up"], who: ["", ""] },
     row: { what: { plus: "moves here", less: "moves away" }, who: { plus: "will be used", less: "no longer used" } },
     groups: { what: (fact) => (fact.was ? "Uses it" : "Uses another connection"), who: (fact) => fact.item.group ?? "" },

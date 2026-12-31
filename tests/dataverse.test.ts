@@ -180,7 +180,6 @@ describe("when an answer gets lost or the connection is switched during a write"
     });
 
     it("draws no conclusion from the other environment", async () => {
-        // The other environment has the role, so there it looks as if it had been added.
         let valid = true;
         window.dataverseAPI.associate = async () => Promise.reject(new Error("Timed out."));
         host.sets.teamrolescollection = [{ teamid: team.id, roleid: role.id }];
@@ -192,7 +191,6 @@ describe("when an answer gets lost or the connection is switched during a write"
     });
 
     it.each(["add", "remove"] as const)("trusts a refusal to %s, and is not sure about a lost answer", async (action) => {
-        // The role is not there afterwards. That can also mean that this user may not see it (any more).
         for (const [failure, error] of [
             ["0x80040220: Not allowed.", "0x80040220: Not allowed."],
             ["Request failed: socket hang up", "Request failed: socket hang up. It is not known whether this change was saved."],

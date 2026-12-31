@@ -1,19 +1,17 @@
 import type { RoleIndex } from "./assignments";
 import type { TargetType } from "./types";
 
-/** Roles of a team or user that the Role Inspector sends, to give them to others. */
 export interface TakeOver {
     type: TargetType;
     id: string;
     roleIds: string[];
-    /** The environment the ids are from. */
     url: string;
 }
 
 const GUID = /^\{?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}?$/i;
 const readId = (value: unknown) => (typeof value === "string" && GUID.test(value) ? value.replace(/[{}]/g, "").toLowerCase() : undefined);
 
-/** Reads what another tool passed. Anything unexpected is ignored, because any tool can send something. */
+/** Reads what another tool passed. Anything unexpected is ignored. */
 export function parseTakeOver(data: unknown): TakeOver | undefined {
     const { entity, id, roleIds, url } = (data ?? {}) as Record<string, unknown>;
     const recordId = readId(id);

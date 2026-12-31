@@ -1,7 +1,5 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 
-// The menu of the Mirror design. Same file in every web tool: change it in the design, not here.
-
 /** The arrow keys move and choose within a group of radio buttons. */
 export function arrows(event: KeyboardEvent<HTMLElement>) {
     const all = [...event.currentTarget.querySelectorAll<HTMLElement>("button")];
@@ -26,7 +24,6 @@ export function Menu({ from, onClose, children }: { from: string; onClose: (isBa
         menu.style.top = `${bottom + 5 + menu.offsetHeight > innerHeight ? Math.max(8, top - menu.offsetHeight - 5) : bottom + 5}px`;
         (menu.querySelector<HTMLElement>("[aria-checked=true]") ?? menu.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true });
         const away = (event: PointerEvent) => !(event.target as Element).closest(`.menu, [id="${from}"]`) && onClose(false);
-        // Scrolled away from its button. Closing it here would lose the focus if nobody took it back.
         const moved = () => Math.abs(button.getBoundingClientRect().top - top) > 1 && onClose(menu.contains(document.activeElement));
         document.addEventListener("pointerdown", away);
         document.addEventListener("scroll", moved, true);
