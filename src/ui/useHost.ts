@@ -5,7 +5,6 @@ export type Connection = Pick<ToolBoxAPI.Connection, "id" | "name" | "url" | "en
 
 export const CHANGED = "The connection has changed. Click Load / Refresh first.";
 
-/** Why a job ended that the user has cancelled. Not a problem to report. */
 export class Cancelled extends Error {}
 
 /** Runs the callback for every ToolBox event until the component goes away. */
@@ -13,7 +12,6 @@ function useToolBoxEvent(callback: (payload: ToolBoxAPI.ToolBoxEventPayload) => 
     const latest = useRef(callback);
     latest.current = callback;
     useEffect(() => {
-        // "on" returns a function to unsubscribe, although its type says void. "off" does nothing.
         const stop = window.toolboxAPI.events.on((_event: unknown, payload: ToolBoxAPI.ToolBoxEventPayload) => latest.current(payload)) as unknown as (() => void) | undefined;
         return () => stop?.();
     }, []);
@@ -31,7 +29,6 @@ export function useTheme(): "light" | "dark" {
         return () => system.removeEventListener("change", read);
     }, []);
     useEffect(() => {
-        // On the root, because dialogs are outside of the app and need dark scrollbars too.
         document.documentElement.style.colorScheme = theme;
     }, [theme]);
     return theme;
@@ -47,9 +44,8 @@ export async function activeConnection(): Promise<Connection> {
 export const changedTo = (connection?: Connection) => `The connection changed${connection ? ` to ${connection.name}` : ""}. Click Load / Refresh.`;
 
 /**
- * The connection the tool has right now, to show it. Whether something may be written is a question
- * for job.verify, not for this. Asks again when the session's phase changes, because a job can find out
- * about a switch that no event told of.
+ * The connection the tool has right now, to show it. Whether something may be written is a question for job.verify,
+ * not for this. Asks again when the session's phase changes.
  */
 export function useConnection(phase: string): Connection | undefined {
     const [connection, setConnection] = useState<Connection>();
@@ -76,7 +72,6 @@ export function isSwitch({ event, data }: Pick<ToolBoxAPI.ToolBoxEventPayload, "
     return event === "connection:updated" && typeof data === "object" && data !== null && Object.keys(data).join() === "id";
 }
 
-/** One running job. */
 export interface Job {
     /** Throws once the connection was switched, or a newer job took over. */
     check: () => void;
@@ -93,13 +88,11 @@ export interface Job {
     isCurrent: () => boolean;
 }
 
-/** The session machine, fed with the host's events. It lives outside of React state, because a job must see a switch at once and not on the next render. */
+/** The session machine, fed with the host's events. It lives outside of React state. */
 export function useSession() {
     const current = useRef<Session>(EMPTY);
     const [session, show] = useState<Session>(EMPTY);
-    /** Connection of the rows on screen. */
     const rows = useRef<Connection>();
-    /** The newest job. A load has no connection until it has asked. */
     const running = useRef<{ connection?: Connection; release: (cause: Error) => void }>();
 
     const send = (event: SessionEvent) => {
@@ -111,13 +104,10 @@ export function useSession() {
     useToolBoxEvent((payload) => {
         if (isSwitch(payload)) return send({ type: "switched" });
         if (!payload.event.startsWith("connection:")) return;
-        // Not about this tool for sure, so look: the connection can have been edited or deleted.
         const compare = (connection?: Connection) => {
-            // With what is there now, not when the event came: a load can have started, ended or been cancelled since.
             const { job } = current.current;
             const isOther = (used?: Connection) => Boolean(used && !(connection && isSame(connection, used)));
             if (job && isOther(running.current?.connection)) send({ type: "switched" });
-            // The load itself may go on. It asks for its connection anyway.
             else if (isOther(rows.current)) send({ type: job?.kind === "load" ? "outdated" : "switched" });
         };
         void activeConnection().then(compare, () => compare());
@@ -145,7 +135,6 @@ export function useSession() {
             connect: async () => {
                 const connection = await activeConnection();
                 check();
-                // Even if this load fails, the old rows must not look current.
                 if (rows.current && !isSame(connection, rows.current)) send({ type: "outdated" });
                 return (me.connection = connection);
             },
@@ -164,7 +153,7 @@ export function useSession() {
         };
     };
 
-    /** Ends a load or read at once. A write can't be taken back, so it has to be waited for. */
+    /** Ends a load or read at once. A write can't be ended. */
     const cancel = () => {
         const { job, ticket } = current.current;
         if (!job || job.kind === "write") return;
@@ -173,15 +162,12 @@ export function useSession() {
     };
 
     const { phase, job } = session;
-    return { phase, start, cancel, canCancel: Boolean(job) && job?.kind !== "write", /** A write is on its way, and the connection was switched since. */ isSwitchedWrite: job?.kind === "write" && !job.valid };
+    return { phase, start, cancel, canCancel: Boolean(job) && job?.kind !== "write", isSwitchedWrite: job?.kind === "write" && !job.valid };
 }
 
 const PATIENCE_MS = 30_000;
 
-/**
- * What to say while a write is running and its answer takes long. ToolBox sets no time limit on a
- * request, and a write that is on its way can't be taken back, so the user has to know what to do.
- */
+/** What to say while a write is running and its answer takes long. */
 export function useWaitingText({ isWriting, isSwitched, isStopping, progress }: { isWriting: boolean; isSwitched: boolean; isStopping: boolean; progress: unknown }): string {
     const [isSlow, setSlow] = useState(false);
     useEffect(() => {

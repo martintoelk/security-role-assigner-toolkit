@@ -23,7 +23,6 @@ interface Data extends RoleData {
 interface Pending {
     connection: Connection;
     plan: Plan;
-    /** What the changed teams and users hold, read for this question. */
     held: HeldRoles;
     question: Question;
 }
@@ -39,7 +38,6 @@ interface Progress {
 const SHEET: SheetRules<Data> = {
     rowsOf: ({ held, roles, businessUnitMode }) => toRows(held, indexRoles(roles, businessUnitMode)),
     idsOf: ({ teams, users, roles, businessUnitMode }) => [...teams, ...users].map(({ id }) => id).concat(roles.map(indexRoles(roles, businessUnitMode).keyOf)),
-    // A role from another business unit is no plan any more once the environment has classic ones.
     isSame: (left, right) => left.connection.id === right.connection.id && left.connection.url === right.connection.url && left.businessUnitMode === right.businessUnitMode,
     rebase,
 };
@@ -58,21 +56,17 @@ export default function App() {
     const [busy, setBusy] = useState("");
     const [progress, setProgress] = useState<Progress>();
     const [problem, setProblem] = useState<{ text: string; tone: Tone; key: number }>();
-    /** Every call is a new message, so that the same sentence is announced again. */
+    /** Announces a message, also when it is the same sentence again. */
     const say = (text: string, tone: Tone = "error") => setProblem((current) => (text ? { text, tone, key: (current?.key ?? 0) + 1 } : undefined));
-    /** Roles the Role Inspector has sent. They wait until the lists are there and nothing else is going on. */
     const [takeOver, setTakeOver] = useState<TakeOver>();
     const [opening, setOpening] = useState<MirrorProps["opening"]>();
-    /** Id of the business unit whose roles are listed. Empty: all. */
     const [unit, setUnit] = useState("");
-    /** Id of the solution whose roles are listed. Empty: all. */
     const [solution, setSolution] = useState("");
     const cancel = useRef<AbortController>();
     const session = useSession();
     const connectionChanged = session.phase === "stale";
     const connection = useConnection(session.phase);
     const { data, draft, question: pending, result, send } = useSheet<Data, Pending>(SHEET, connectionChanged);
-    /** The environment that what runs right now is about. A load has none until it has asked. */
     const [busyIn, setBusyIn] = useState<string>();
     const waitingText = useWaitingText({ isWriting: Boolean(progress), isSwitched: session.isSwitchedWrite, isStopping: Boolean(progress?.stopping), progress: progress?.completed });
 
@@ -85,7 +79,6 @@ export default function App() {
     const users = useMemo(() => targetItems(data?.users ?? []), [data?.users]);
     const targets = useMemo(() => new Map([...(data?.teams ?? []), ...(data?.users ?? [])].map((target) => [target.id, target])), [data?.teams, data?.users]);
     const units = useMemo(() => [...new Map((data?.roles ?? []).map((role) => [role.businessUnitId, role.businessUnitName]))].map(([id, name]) => ({ id, name })).sort((left, right) => left.name.localeCompare(right.name)), [data?.roles]);
-    // A team with changes stays, so that nothing is written that is not on screen.
     const shownTeams = useMemo(() => teams.filter((team) => !(ignoreAgentTeams && targets.get(team.id)!.isAgentTeam && !draft.has(team.id))), [teams, targets, ignoreAgentTeams, draft]);
 
     const tabs = useMemo((): Tab[] => {
@@ -100,12 +93,10 @@ export default function App() {
     const rules = useMemo(() => roleRules(targets, index, mode), [targets, index, mode]);
     const scopes = useMemo((): MirrorProps["scopes"] => {
         const solutions = data?.solutions ?? [];
-        // What was chosen can be gone after a refresh.
         const chosen = solutions.find(({ id }) => id === solution);
         const chosenUnit = units.some(({ id }) => id === unit) ? unit : "";
         return {
             what: [
-                // With classic business units every role is one row for all its copies.
                 { id: "unit", label: "All business units", options: isClassic ? [] : units, value: isClassic ? "" : chosenUnit, onPick: setUnit, has: (role) => index.byId.get(role.id)?.businessUnitId === chosenUnit },
                 { id: "solution", label: "All solutions", options: solutions, value: chosen?.id ?? "", onPick: setSolution, has: (role) => Boolean(chosen?.rootRoleIds.has(index.roleOf(role.id)!.rootRoleId)) },
             ],
@@ -123,7 +114,7 @@ export default function App() {
         try {
             await job.until(
                 work(job, (text) => {
-                    job.check(); // Also ends the paging of a job that a switch has ended.
+                    job.check();
                     setBusy(text);
                 }),
             );
@@ -155,17 +146,14 @@ export default function App() {
     const received = (sent?: TakeOver) => {
         if (!sent) return;
         setTakeOver(sent);
-        // Does nothing while something else runs. Then the roles wait for it, or for the user's own click.
         if (session.phase !== "ready") void load();
     };
     const latestReceived = useRef(received);
     latestReceived.current = received;
     useEffect(() => {
-        // Older ToolBox versions have no tool-to-tool launch.
         void window.toolboxAPI.invocation?.getLaunchContext().then((context) => latestReceived.current(parseTakeOver(context)), () => undefined);
     }, []);
 
-    /** Only picks the roles. Who gets them stays with the user. */
     useEffect(() => {
         if (!takeOver || !data || busy || pending || result?.isOpen) return;
         setTakeOver(undefined);
@@ -173,7 +161,6 @@ export default function App() {
         if (takeOver.url !== data.connection.url) return say(`No roles taken over: they are from ${takeOver.url}, and this tool is connected to ${data.connection.name}.`);
         const { ids, missing } = rowsFor(takeOver.roleIds, index);
         if (!ids.length) return say(`No roles taken over: none of the roles of ${from} was found here.`);
-        // Otherwise it could hide some of them.
         setUnit("");
         setSolution("");
         setOpening((current) => ({ side: "what", ids, tab: `${takeOver.type}s`, key: `${Number(current?.key ?? 0) + 1}` }));
@@ -218,19 +205,14 @@ export default function App() {
                 onProgress: (completed) => setProgress((current) => ({ ...start, completed, stopping: current?.stopping })),
                 signal: controller.signal,
             });
-            // What failed or was not attempted stays as a change to review.
             send({ type: "read", data: { ...data!, held: withWritten(data!.held, log.results.filter((one) => !one.error).map((one) => one.operation)) } });
             const summary = summarize(log, operations.length);
-            // One line is enough when everything went well.
             send({ type: "finished", result: { summary, connection, when: new Date().toLocaleString(), isOpen: summary.tone !== "done" } });
             focusSentence();
         });
     };
 
-    /**
-     * The roles the changed teams and users hold right now, as read for this question. Not a job, because it
-     * needs no connection: a switch must not make a saved file look like a failure.
-     */
+    /** The roles the changed teams and users hold right now, as read for this question. */
     const saveBackup = async ({ held, connection }: Pending) => {
         const rows = [...held].map(([id, roleIds]) => {
             const { type, name } = targets.get(id) as Target;

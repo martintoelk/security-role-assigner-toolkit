@@ -4,10 +4,6 @@ import { indexRoles, planChanges, toRows, withWritten } from "../src/domain/assi
 import type { HeldRoles, SecurityRole, Target } from "../src/domain/types";
 import type { Row, Rows } from "../src/ui/rules";
 
-/**
- * Every change of one team between three copies of two roles, and for each of them every way it can go: each call is saved, is
- * refused, or loses its answer with or without having been saved, and the user can stop before each one.
- */
 type Outcome = "saved" | "refused" | "lost, saved" | "lost, not saved";
 const OTHERS: Outcome[] = ["refused", "lost, saved", "lost, not saved"];
 
@@ -21,7 +17,6 @@ const rootsOf = (ids: Iterable<string>) => new Set([...ids].map((id) => INDEX.by
 
 async function run(before: Set<string>, wanted: Set<string>, script: Outcome[], stopAt: number) {
     const now = new Set(before);
-    /** What the team has had at any moment. */
     const seen = [new Set(now)];
     let calls = 0;
     const answer = (change: () => void) => {
@@ -53,7 +48,6 @@ describe("a run, however it goes", () => {
     const explore = async (before: Set<string>, wanted: Set<string>, script: Outcome[], stopAt: number) => {
         const result = await run(before, wanted, script, stopAt);
         runs.push({ name: `${[...before]} to ${[...wanted]}: ${script}, stop at ${stopAt}`, before, wanted, isSmooth: !script.length && stopAt < 0, result });
-        // Every call after the script was saved. From each of them on, it could have gone otherwise.
         for (let at = script.length; at < result.calls; at++) for (const other of OTHERS) await explore(before, wanted, [...script, ...Array<Outcome>(at - script.length).fill("saved"), other], stopAt);
     };
     const always = (rule: (one: (typeof runs)[number]) => boolean) => expect(runs.find((one) => !rule(one))?.name).toBeUndefined();

@@ -2,7 +2,7 @@ export type Row = Record<string, unknown>;
 
 const API_PATH = /\/api\/data\/v[\d.]+\/(.+)$/;
 
-/** The part after /api/data/vX.Y/, which is what the host's queryData expects. */
+/** The part after /api/data/vX.Y/, which the host's queryData expects. */
 export function toQueryPath(link: string): string {
     const path = API_PATH.exec(link)?.[1];
     if (!path) throw new Error("Dataverse returned an unexpected next-page link.");
@@ -15,7 +15,6 @@ export async function queryAll(path: string, onProgress?: (count: number) => voi
     let next: string | undefined = path;
     while (next) {
         const page: { value?: Row[]; "@odata.nextLink"?: string } = await window.dataverseAPI.queryData(next);
-        // The host answers {} when it can't read the response. That must not look like "no rows".
         if (!Array.isArray(page.value)) throw new Error("Dataverse returned an unexpected answer.");
         for (const row of page.value) rows.push(row);
         onProgress?.(rows.length);
@@ -34,9 +33,9 @@ export const formatted = (row: Row, column: string): string => text(row, `${colu
 export const message = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 
 /**
- * Whether Dataverse itself has refused the request, so that nothing was saved. The host then passes on
- * its error as "0x80040220: ...". Anything else, such as "Request failed: socket hang up" or "HTTP 502",
- * can also mean that only the answer got lost.
+ * Whether Dataverse itself has refused the request. The host then passes on its error as "0x80040220: ...".
+ * Anything else, such as "Request failed: socket hang up" or "HTTP 502", can also mean that only the answer got
+ * lost.
  */
 export const isRefusal = (cause: unknown): boolean => /^0x[0-9a-f]+: /i.test(message(cause));
 

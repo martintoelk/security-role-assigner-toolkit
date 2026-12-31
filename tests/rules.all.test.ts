@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import { changesOf, countChanges, factOf, ON, rebase, rowOf, same, tick, toggle, wantedRow, withParts, type Fact, type Item, type Row, type Rows, type Rules } from "../src/ui/rules";
 import { EVERYONE, managerProblem, managerRules, managerWords, moverRules } from "../src/ui/words";
 
-// Every case of a small size. What holds for any size is proved in formal/proofs.py.
-
 const item = (id: string, one = "role"): Item => ({ id, name: id, one });
 const T = item("t", "team");
 const U = item("u", "team");
@@ -12,13 +10,12 @@ const product = <X,>(...lists: X[][]): X[][] => lists.reduce<X[][]>((all, list) 
 const rows = (row: Row, id = "t"): Rows => new Map(row.size ? [[id, row]] : []);
 const NONE: Rows = new Map();
 const text = (row: Row) => [...row].map(([id, parts]) => `${id}${[...parts].sort().join("")}`).sort().join();
-/** The first one that breaks the rule, so that a failure names it. */
+/** The first one that breaks the rule. */
 const none = <X,>(all: Iterable<X>, isBroken: (one: X) => boolean) => {
     for (const one of all) if (isBroken(one)) expect(one, "breaks the rule").toBeUndefined();
 };
 const draftOf = (saved: Row, wanted: Row): Rows => (text(saved) === text(wanted) ? NONE : new Map([["t", wanted]]));
 
-/** All rows of roles a and b, each from business unit 1, 2, both or not at all. */
 const PARTS = subsets(["1", "2"]);
 const UNITS: Row[] = product(PARTS, PARTS).map(([a, b]) => new Map([["a", a], ["b", b]].filter(([, parts]) => parts.length) as [string, string[]][]));
 const TRIPLES = product<Row>(UNITS, UNITS, UNITS);
@@ -50,7 +47,6 @@ describe("roles with business units, every case", () => {
             const twice = tick(assigner, rows(saved), once, T, A, wanted.has("a"));
             const [first, second] = [once, twice].map((all) => wantedRow(rows(saved), all, "t"));
             const b = text(new Map([...wanted].filter(([id]) => id === "b")));
-            // A unit that was chosen by hand is forgotten with the tick. Then it is as saved again.
             const isBack = wanted.has("a") ? text(new Map([["a", second.get("a")!]])) === text(new Map([["a", saved.get("a") ?? ["1"]]])) : !second.has("a");
             return first.has("a") === wanted.has("a") || !isBack || [first, second].some((row) => text(new Map([...row].filter(([id]) => id === "b"))) !== b);
         });
@@ -66,7 +62,6 @@ describe("roles with business units, every case", () => {
                 const fact = factOf(rows(saved), draft, picked, "what", T);
                 draft = toggle(assigner, rows(saved), draft, picked, "what", fact);
                 const { on } = factOf(rows(saved), draft, picked, "what", T);
-                // Only an emptied row gives less than all, and then exactly what was there.
                 if (on > 0 && on < 2 && (fact.on > 0 || text(wantedRow(rows(saved), draft, "t")) !== text(saved))) return true;
                 reached.add(on);
             }
@@ -76,7 +71,6 @@ describe("roles with business units, every case", () => {
 
     it("gives the same roles, from the own unit, and takes nothing that the list doesn't show", () => {
         const own: Rules = { fresh: (who) => [who.id === "t" ? "1" : "2"] };
-        // Role b can't be seen.
         none(product<Row>(UNITS, UNITS), ([mine, model]) => {
             const saved = new Map([...rows(mine), ...rows(model, "u")]);
             const after = wantedRow(saved, same(own, saved, NONE, [T], U, [A]), "t");
@@ -90,7 +84,6 @@ describe("everyone or single roles, every case", () => {
     const WHAT = [EVERYONE, "a", "b"].map((id) => item(id));
     const SOUND: Row[] = [[EVERYONE], ...subsets(["a", "b"])].map((ids) => new Map(ids.map((id) => [id, ON])));
     const isSound = (row: Row) => !row.has(EVERYONE) || row.size === 1;
-    /** Every row that ticks can lead to, from each saved one. */
     const REACHED = SOUND.flatMap((saved) => {
         const seen = new Map([[text(saved), saved]]);
         for (const row of seen.values())
@@ -142,7 +135,6 @@ describe("one connection for each connector, every case", () => {
     const rules = moverRules((id) => id[0]);
     const WHAT = ["x1", "x2", "x3", "y1", "y2"].map((id) => item(id, "connection"));
     const [X, Y] = [["x1", "x2", "x3"], ["y1", "y2"]];
-    // With one connector or both.
     const SOUND: Row[] = [...product(X, Y), ...X.map((x) => [x])].map((ids) => new Map(ids.map((id) => [id, ON])));
     const kinds = (row: Row) => [...row.keys()].map((id) => id[0]).sort().join();
     const ofSame = (saved: Row) => SOUND.filter((row) => kinds(row) === kinds(saved));
@@ -151,7 +143,6 @@ describe("one connection for each connector, every case", () => {
         none(SOUND.flatMap((saved) => ofSame(saved).map((row) => ({ saved, row }))), ({ saved, row }) => WHAT.some((what) => [true, false].some((isOn) => kinds(wantedRow(rows(saved), tick(rules, rows(saved), draftOf(saved, row), T, what, isOn), "t")) !== kinds(saved))));
         none(SOUND.flatMap((saved) => ofSame(saved).flatMap((row) => SOUND.map((next) => ({ saved, row, next })))), ({ saved, row, next }) => {
             const after = wantedRow(rows(next), rebase(rows(saved), draftOf(saved, row), rows(next), undefined, rules), "t");
-            // Where the user chose another one, it is that one. Where not, it is what was read.
             return kinds(after) !== kinds(next) || [...after.keys()].some((id) => { const [was, wanted, now] = [saved, row, next].map((all) => [...all.keys()].find((one) => one[0] === id[0])); return id !== (was !== wanted ? wanted : now); });
         });
     });
@@ -175,7 +166,6 @@ describe("the facts of a row", () => {
 
 describe("both versions", () => {
     it("carry changes over alike: the same number stands in MirrorTests.cs", () => {
-        // FNV-1a over every case, one line each.
         let hash = 0x811c9dc5;
         for (const [saved, wanted, next] of TRIPLES) for (const letter of `${text(wantedRow(rows(next), rebase(rows(saved), draftOf(saved, wanted), rows(next)), "t"))}\n`) hash = Math.imul(hash ^ letter.charCodeAt(0), 0x01000193) >>> 0;
         expect(hash.toString(16)).toBe("9bfede35");

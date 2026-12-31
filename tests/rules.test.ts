@@ -10,7 +10,7 @@ const NONE: Rows = new Map();
 describe("rebase", () => {
     const saved = rows({ t: { a: ["1"], b: ["1", "2"] } });
     it("keeps what somebody else has given or taken meanwhile", () => {
-        const draft = rows({ t: { b: ["2", "3"], c: ["1"] } }); // a gone, b from 3 instead of 1, c new
+        const draft = rows({ t: { b: ["2", "3"], c: ["1"] } });
         expect(plain(rebase(saved, draft, rows({ t: { a: ["1"], b: ["1", "2", "9"], x: ["1"] } })))).toEqual({ t: { b: ["2", "9", "3"], c: ["1"], x: ["1"] } });
     });
     it("drops what is saved by now, and what is no longer there", () => {
@@ -23,13 +23,11 @@ describe("rebase", () => {
             const row = (ids: string[]): Rows => new Map([["f", new Map(ids.map((id) => [id, ON]))]]);
             return [...(rebase(row(saved), row(wanted), row(next), undefined, rules).get("f")?.keys() ?? ["as saved"])];
         };
-        // Somebody has added a role, opened it to everyone, or closed it.
         expect(again(managerRules, ["a"], [EVERYONE], ["a", "b"])).toEqual([EVERYONE]);
         expect(again(managerRules, ["a"], ["a", "c"], [EVERYONE])).toEqual(["as saved"]);
         expect(again(managerRules, ["a"], ["c"], [EVERYONE])).toEqual(["as saved"]);
         expect(again(managerRules, [EVERYONE], ["a"], ["b"])).toEqual(["b", "a"]);
         expect(again(managerRules, [EVERYONE], [], ["b"])).toEqual(["as saved"]);
-        // Somebody has moved the flow to another connection, to the same one, or away from the connector.
         const mover = moverRules((id) => id[0]);
         expect(again(mover, ["x1", "y1"], ["x2", "y1"], ["x3", "y2"])).toEqual(["y2", "x2"]);
         expect(again(mover, ["x1"], ["x2"], ["x2"])).toEqual(["as saved"]);

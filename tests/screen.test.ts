@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import { dom, fit, isChoice, PAGE, START, step, stopOf, type Lists, type Open, type Screen, type ScreenEvent } from "../src/ui/screen";
 import type { Side } from "../src/ui/rules";
 
-// Every order of events on a small screen: "e" is Everyone, "a" and "b" are roles, "x" and "y" are teams, "z" is a user.
-
 const ALL: Lists = {
     isBlank: false,
     what: ["e", "a", "b"],
@@ -16,11 +14,9 @@ const ALL: Lists = {
     scopes: ["scope-what-unit"],
     canCopy: true,
     hasChanges: true,
-    // Only "x" has a tick, for role "a".
     hasParts: (id, side, picked) => (side === "what" ? id === "x" && picked.includes("a") : id === "a" && picked.includes("x")),
     isApart: (left, right) => left === "e" || right === "e",
 };
-/** Read again: a role, a team and a business unit are gone. */
 const LESS: Lists = { ...ALL, what: ["e", "b"], tabs: [{ id: "teams", items: ["y"], groups: [] }, ALL.tabs[1]] };
 const NOTHING: Lists = { ...ALL, isBlank: true, what: [], tabs: ALL.tabs.map((tab) => ({ ...tab, items: [], groups: [] })) };
 const WORLDS = [ALL, LESS, NOTHING];
@@ -68,7 +64,6 @@ function explore() {
     return { states: [...seen.values()], steps };
 }
 
-/** Counts instead of one expect for each: there are hundreds of thousands. */
 const none = <T,>(all: readonly T[], isBroken: (one: T) => boolean) => expect(all.find(isBroken)).toBeUndefined();
 
 describe("the screen, in every order of events", () => {
@@ -109,7 +104,6 @@ describe("the screen, in every order of events", () => {
                 const isThere = event.side === "what" ? lists.what.includes(event.id) : lists.tabs.find((one) => one.id === from.tab)!.items.includes(event.id);
                 if (!isThere) return now !== from.picked.join();
                 if (event.how === "one") return now !== event.id || to.side !== event.side;
-                // Ctrl takes it out if it was in, and otherwise it is in. Shift always has it in.
                 const was = from.side === event.side && from.picked.includes(event.id);
                 return to.picked.includes(event.id) === (event.how === "more" && was);
             }
@@ -127,7 +121,6 @@ describe("the screen, in every order of events", () => {
         const isByName = ({ sort }: Screen, side: Side) => sort[side].header === "" && !sort[side].isDown;
         for (const side of ["what", "who"] as const) {
             none(steps, ({ from, to }) => isChoice(side, from.side) !== isChoice(side, to.side) && !isByName(to, side));
-            // Picking a row must not shuffle the list that it was picked from.
             none(steps, ({ from, event, to }) => event.type !== "sorted" && from.tab === to.tab && isChoice(side, from.side) === isChoice(side, to.side) && from.sort[side] !== to.sort[side]);
         }
     });
@@ -173,7 +166,6 @@ describe("the rows that are drawn", () => {
                         last = screen;
                         const end = screen.first.what + screen.limit.what;
                         screen = step(screen, { type: "grown", side: "what", total, isUp: true }, ALL);
-                        // Nothing that is drawn moves or goes.
                         expect(screen.first.what + screen.limit.what).toBe(end);
                         screen = step(screen, { type: "grown", side: "what", total }, ALL);
                     }

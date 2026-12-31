@@ -1,40 +1,18 @@
 import type { Side } from "./rules";
 
-/**
- * What the screen of the Mirror design shows of the data: what is picked, filtered, sorted, collapsed and open. A plain state
- * machine without any drawing, so that every order of events can be tested (screen.test.ts). Same file in every web tool:
- * change it in the design, not here.
- *
- *   nothing picked --picked--> a side leads --restarted--> nothing picked          both lists are there to pick from; then the other side has the ticks
- *   closed --opened--> menu or search --closed--> closed                           at most one of them is open
- *
- * These hold after every event, and whatever is loaded meanwhile (see fit):
- * - A side leads exactly if something is picked, and all of that is in the list on screen.
- * - What takes each other's place, such as "Everyone" and a role, is never picked together.
- * - Every filter that is set is one that can be seen and taken back. The filter by state only exists while a role leads.
- * - A list that turns from one to pick from into one to tick, or back, starts sorted by name and at the top. Its columns are
- *   others then. The list that somebody picks from stays as it was sorted.
- * - A menu or search is only open for what is there: never over a blank screen, and never for a row without a tick.
- */
 export interface Screen {
-    /** Where the user picks from. Together with picked: without anything picked there is none. */
     readonly side?: Side;
     readonly picked: readonly string[];
-    /** Where a range of picked rows starts. */
     readonly anchor?: string;
     readonly tab: string;
     readonly find: Readonly<Record<Side, string>>;
     readonly group: string;
     readonly kind: string;
     readonly state: string;
-    /** Each list by the head of a column, because a small window has fewer of them. Empty: by name. */
     readonly sort: Readonly<Record<Side, Sort>>;
-    /** What is collapsed in the tree. */
     readonly folded: ReadonlySet<string>;
-    /** How many rows are drawn, and the place of the first of them. Only a jump far down starts later than at the top. */
     readonly limit: Readonly<Record<Side, number>>;
     readonly first: Readonly<Record<Side, number>>;
-    /** The id on the page of the row that the Tab key goes to. */
     readonly active: Readonly<Partial<Record<Side, string>>>;
     readonly open?: Open;
 }
@@ -44,26 +22,19 @@ export interface Sort {
     readonly isDown: boolean;
 }
 
-/** The filters beside the search. Those by scope belong to the tool, which may have to read what is in one. */
 export type Filter = "group" | "state" | `scope-${Side}-${string}`;
 export type Open =
-    /** from: the id on the page of its button. item: whose parts it offers. */
     | { type: "menu"; from: string; kind: Filter | "parts" | "discard"; item?: string }
-    /** Everything, or whose roles to take over. */
     | { type: "finder"; kind: "all" | "copy" | Filter };
 
-/** What is there to be shown, by id. */
 export interface Lists {
-    /** Nothing is loaded, or not for this environment. */
     isBlank: boolean;
     what: readonly string[];
     tabs: readonly { id: string; items: readonly string[]; groups: readonly string[] }[];
     kinds: readonly string[];
     states: readonly string[];
-    /** The filters by scope that are offered. */
     scopes: readonly string[];
     canCopy: boolean;
-    /** There is something to discard. */
     hasChanges: boolean;
     /** Whether a row has a tick with parts to choose, for what is picked. */
     hasParts: (id: string, side: Side, picked: readonly string[]) => boolean;
@@ -72,29 +43,22 @@ export interface Lists {
 }
 
 export type ScreenEvent =
-    /** A click or key on a row. For a range: what the list shows, and where the keyboard was if no row was clicked before. */
     | { type: "picked"; side: Side; id: string; how: "one" | "more" | "range"; shown: readonly string[]; from?: string }
-    /** Picks from wherever it is, so nothing may hide it. With a role, the tab says who is ticked then. */
     | { type: "asked"; side: Side; ids: readonly string[]; tab?: string }
     | { type: "restarted" }
     | { type: "switched"; tab: string }
     | { type: "searched"; side: Side; text: string }
-    /** Without a name: the filter of a scope, which the tool keeps. */
     | { type: "filtered"; by?: "group" | "kind" | "state"; value: string }
     | { type: "cleared"; side: Side }
     | { type: "sorted"; side: Side; header: string }
     | { type: "folded"; key: string }
-    /** Collapses all of these, or expands everything if anything is collapsed. */
     | { type: "foldedAll"; keys: readonly string[] }
     | { type: "moved"; side: Side; to: string }
-    /** The end of the drawn rows comes near, or their start. */
     | { type: "grown"; side: Side; total: number; isUp?: boolean }
-    /** Draws the rows around this place, or all from the top to there. */
     | { type: "reached"; side: Side; at: number; fromTop?: boolean }
     | { type: "opened"; open: Open }
     | { type: "closed" };
 
-/** Rows that are drawn at first, and again each time the end comes near. Searching always looks at all of them. */
 export const PAGE = 300;
 const atTop = (screen: Screen, side: Side) => ({ limit: { ...screen.limit, [side]: PAGE }, first: { ...screen.first, [side]: 0 } });
 const BY_NAME: Sort = { header: "", isDown: false };
@@ -197,7 +161,6 @@ export function step(before: Screen, event: ScreenEvent, lists: Lists): Screen {
         case "switched": {
             if (event.tab === screen.tab || !lists.tabs.some((one) => one.id === event.tab)) return screen;
             const next: Screen = { ...screen, tab: event.tab, find: { ...screen.find, who: "" }, group: "", sort: { ...screen.sort, who: BY_NAME }, ...atTop(screen, "who"), active: { ...screen.active, who: undefined }, open: undefined };
-            // The picked role stays. A picked team has no place in the list of users.
             return screen.side === "who" ? pick({ ...next, anchor: undefined }, "who", idsOf(lists, "who", event.tab).slice(0, 1)) : next;
         }
         case "searched":

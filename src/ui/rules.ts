@@ -1,41 +1,21 @@
-/**
- * The rules of the Mirror design, without any screen. Same file in every web tool: change it in the design, not here.
- *
- * On one side is what can be given (roles, connections), on the other who can have it (teams, users, forms, flows).
- * A row of the table "who" is a map from what it has to the parts it has it from, such as business units.
- */
 export type Side = "what" | "who";
 
-/** Where something comes from, such as ids of business units. Without such a choice it is ON. Never empty. */
 export type Parts = readonly string[];
 export const ON: Parts = [""];
 
-/** What one team, form or flow has: id of the role or connection, and its parts. */
 export type Row = ReadonlyMap<string, Parts>;
-/** By id of the team, form or flow. */
 export type Rows = ReadonlyMap<string, Row>;
 
 export interface Item {
     id: string;
     name: string;
-    /** One of them in lower case, such as "team" or "form". */
     one: string;
-    /** What the filter and the tree sort by, such as the business unit or the table. */
     group?: string;
-    /**
-     * The business unit of a role, where the same role is in the list once for each of them. Stands beside the name in the
-     * lists, and in brackets after it everywhere else.
-     */
     from?: string;
-    /** Only in the tree: the apps it is in. */
     places?: readonly string[];
-    /** How many people it stands for. */
     people?: number;
-    /** A warning that always stands beside the name, such as "not allowed". */
     mark?: string;
-    /** Says something there that is no warning, such as "fallback form". A mark goes first. */
     hint?: string;
-    /** Stays on top however the list is sorted, such as "Everyone". */
     isFirst?: boolean;
 }
 
@@ -50,8 +30,8 @@ export interface Rules {
      */
     settle?: (row: Row, next: Row, added: readonly string[]) => Row;
     /**
-     * The parts of something that is new. Must be the own ones, such as the own business unit, because "Same as..." goes by it.
-     * Without any part it can't be given.
+     * The parts of something that is new. Must be the own ones, such as the own business unit. Without any part it
+     * can't be given.
      */
     fresh?: (who: Item, what: Item) => Parts;
     /**
@@ -104,8 +84,8 @@ export function tick(rules: Rules, saved: Rows, draft: Rows, who: Item, what: It
 }
 
 /**
- * Gives every picked one exactly what another one has. From the own business unit of that one becomes from the own one of this one.
- * What is not in the list stays as it is: nobody could see that it goes.
+ * Gives every picked one exactly what another one has. From the own business unit of that one becomes from the own
+ * one of this one. What is not in the list stays as it is.
  */
 export function same(rules: Rules, saved: Rows, draft: Rows, picked: readonly Item[], model: Item, what: readonly Item[]): Rows {
     const known = new Map(what.map((item) => [item.id, item]));
@@ -134,9 +114,8 @@ export function withParts(saved: Rows, draft: Rows, who: Item, whatId: string, p
 }
 
 /**
- * The same changes on newly read rows. Always use it when saved changes: the draft holds whole rows, so with it alone a role
- * that somebody else has given meanwhile would look like one to take away. Rows and roles that are gone are dropped.
- * Where some exclude each other, rules.settle has the last word.
+ * The same changes on newly read rows. Rows and roles that are gone are dropped. Where some exclude each other,
+ * rules.settle has the last word.
  */
 export function rebase(saved: Rows, draft: Rows, next: Rows, isThere: (id: string) => boolean = () => true, rules: Rules = {}): Rows {
     let result: Rows = new Map();
@@ -178,19 +157,14 @@ export function countChanges(rules: Rules, changes: readonly Change[]): number {
     return [...byWho.values()].reduce((sum, own) => sum + rules.count!(own), 0);
 }
 
-/** One row of the side with the ticks, compared with everything that is picked on the other side. */
 export interface Fact {
     item: Item;
-    /** What each picked one has or gets here. Undefined: nothing. */
     wanted: (Parts | undefined)[];
     before: (Parts | undefined)[];
-    /** Something was there before. Decides the group, so that a tick never moves its own row. */
     was: boolean;
-    /** How many have a tick, get one and lose one. */
     on: number;
     plus: number;
     less: number;
-    /** It stays, but from somewhere else. */
     isMoved: boolean;
 }
 
@@ -220,7 +194,7 @@ export function toggle(rules: Rules, saved: Rows, draft: Rows, picked: readonly 
     }, draft);
 }
 
-/** Who has each of them now, so that the list can say "4 teams, 1 user". */
+/** Who has each of them now. */
 export function holders(saved: Rows, draft: Rows, who: readonly Item[]): ReadonlyMap<string, Item[]> {
     const all = new Map<string, Item[]>();
     for (const item of who)
@@ -232,7 +206,6 @@ export function holders(saved: Rows, draft: Rows, who: readonly Item[]): Readonl
     return all;
 }
 
-/* ---- words ---- */
 const PLURALS: Record<string, string> = { person: "people", entry: "entries" };
 export const many = (one: string) => PLURALS[one] ?? `${one}s`;
 export const plural = (count: number, one: string) => `${count.toLocaleString()} ${count === 1 ? one : many(one)}`;
