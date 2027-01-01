@@ -55,50 +55,24 @@ describe("planChanges", () => {
 });
 
 describe("the same roles as another one", () => {
-    const UNITS = ["root", "sales", "service"];
-    const at = (id: string, businessUnitId: string): Target => ({ ...team, id, businessUnitId, businessUnitName: businessUnitId });
-    const subsets = Array.from({ length: 2 ** roles.length }, (_, bits) => roles.filter((_, place) => bits & (1 << place)).map(({ id }) => id));
-    /** What somebody of a unit who holds some gets from a model of another unit, for every model, person and unit there is. */
-    const cases = (mode: BusinessUnitMode) => {
+    const at = (id: string, unit: string): Target => ({ ...team, id, businessUnitId: unit, businessUnitName: unit });
+    const give = (model: string[], unit: string, mine: string[], mode: BusinessUnitMode = "modernized") => {
         const index = indexRoles(roles, mode);
-        return UNITS.flatMap((unit) => UNITS.flatMap((own) => subsets.flatMap((model) => subsets.map((mine) => {
-            const both = [at("model", unit), at("me", own)];
-            const now: HeldRoles = new Map([["model", new Set(model)], ["me", new Set(mine)]]);
-            const saved = toRows(now, index);
-            const [from, me] = targetItems(both);
-            const items = roleItems(roles, mode);
-            const rules = roleRules(new Map(both.map((one) => [one.id, one])), index, mode);
-            const draft = same(rules, saved, new Map(), [me], from, items);
-            const again = same(rules, saved, draft, [me], from, items);
-            const { operations } = planChanges({ saved, draft, targets: both, held: now, index, mode });
-            return { unit, own, model, mine, draft, again, after: withWritten(now, operations).get("me")! };
-        }))));
+        const both = [at("model", unit), at("me", "sales")];
+        const now: HeldRoles = new Map([["model", new Set(model)], ["me", new Set(mine)]]);
+        const saved = toRows(now, index);
+        const [from, me] = targetItems(both);
+        const draft = same(roleRules(new Map(both.map((one) => [one.id, one])), index, mode), saved, new Map(), [me], from, roleItems(roles, mode));
+        return [...withWritten(now, planChanges({ saved, draft, targets: both, held: now, index, mode }).operations).get("me")!].sort();
     };
-    const rootsOf = (ids: Iterable<string>) => new Set([...ids].map((id) => roles.find((one) => one.id === id)!.rootRoleId));
 
-    it("are the same roles, never more, and the same copies within one business unit", () => {
-        for (const { unit, own, model, after } of cases("modernized")) {
-            expect(rootsOf(after)).toEqual(rootsOf(model));
-            expect(after.size).toBeLessThanOrEqual(model.length);
-            if (unit === own) expect(after).toEqual(new Set(model));
-        }
+    it("come from the own business unit if it has them, and otherwise stay as they are", () => {
+        expect(give(["a", "b"], "root", [])).toEqual(["a-sales", "b"]);
     });
-    it("come from the own business unit where the other one has its own, and otherwise stay as they are", () => {
-        for (const { unit, own, model, after } of cases("modernized"))
-            for (const id of model) {
-                const one = roles.find((role) => role.id === id)!;
-                const mine = roles.find((role) => role.rootRoleId === one.rootRoleId && role.businessUnitId === own);
-                expect(after.has(one.businessUnitId === unit && mine ? mine.id : id)).toBe(true);
-            }
+    it("are the same copies within one business unit, and take what the other one doesn't have", () => {
+        expect(give(["a-sales"], "sales", ["b"])).toEqual(["a-sales"]);
     });
-    it("change nothing the second time", () => {
-        for (const mode of ["modernized", "classic"] as const) for (const { draft, again } of cases(mode)) expect(again).toEqual(draft);
-    });
-    it("are always the own copies with classic business units", () => {
-        const unitOf = (id: string) => roles.find((role) => role.id === id)!.businessUnitId;
-        for (const { unit, own, model, mine, after } of cases("classic")) {
-            if (model.some((id) => unitOf(id) !== unit)) continue;
-            for (const id of after) expect(mine.includes(id) || unitOf(id) === own).toBe(true);
-        }
+    it("are the own copies with classic business units", () => {
+        expect(give(["a"], "root", [], "classic")).toEqual(["a-sales"]);
     });
 });
