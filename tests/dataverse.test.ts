@@ -25,6 +25,15 @@ describe("loadRoleData", () => {
         expect(host.requests.filter((path) => path.startsWith("systemusers")).slice(1)).toEqual([expect.stringMatching(/^systemusers\?.*skiptoken=5000$/), expect.stringMatching(/^systemusers\?.*skiptoken=10000$/)]);
     });
 
+    it("reads long lists completely", async () => {
+        const host = new FakeHost().install();
+        host.pageSize = 3;
+        host.sets.teams = Array.from({ length: 7 }, (_, index) => ({ teamid: guid(index), name: "Same", ...businessUnit(90, "Sales") }));
+        host.sets.roles = Array.from({ length: 7 }, (_, index) => ({ roleid: guid(index), name: "Same", ...businessUnit(90, "Sales") }));
+        const data = await loadRoleData();
+        expect([data.teams, data.roles].map((items) => new Set(items.map((item) => item.id)).size)).toEqual([7, 7]);
+    });
+
     it("knows the roles of every solution but the default one, and does without them", async () => {
         const host = new FakeHost().install();
         const [core, base, empty, all] = [50, 51, 52, 53].map(guid);
