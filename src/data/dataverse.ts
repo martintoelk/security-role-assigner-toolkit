@@ -35,9 +35,9 @@ export async function loadRoleData(onProgress?: (text: string) => void): Promise
         onProgress?.(`Loading... ${counts.teams.toLocaleString()} teams, ${counts.users.toLocaleString()} users, ${counts.roles.toLocaleString()} roles, ${counts.assignments.toLocaleString()} assignments so far`);
     };
     const [teams, users, roles, businessUnitMode, held, members, solutions] = await Promise.all([
-        queryAll("teams?$select=name,_businessunitid_value,teamtype,description&$filter=teamtype ne 1", progress("teams")),
-        queryAll("systemusers?$select=fullname,_businessunitid_value,isdisabled", progress("users")),
-        queryAll("roles?$select=name,_businessunitid_value,_parentrootroleid_value", progress("roles")),
+        queryAll("teams?$select=name,_businessunitid_value,teamtype,description&$filter=teamtype ne 1&$orderby=teamid", progress("teams")),
+        queryAll("systemusers?$select=fullname,_businessunitid_value,isdisabled&$orderby=systemuserid", progress("users")),
+        queryAll("roles?$select=name,_businessunitid_value,_parentrootroleid_value&$orderby=roleid", progress("roles")),
         loadBusinessUnitMode(),
         loadAssignments(progress("assignments")),
         loadMembers().catch(() => undefined),
@@ -110,14 +110,14 @@ async function loadMembers(): Promise<Map<string, number>> {
 
 /** Reads the roles each target holds directly, right before a change is planned. onProgress can throw to stop it. */
 export async function loadHeldRoles(type: TargetType, targetIds: string[], onProgress?: (done: number) => void): Promise<HeldRoles> {
-    const [set, column] = HOLDERS[type];
+    const [set, column, key] = HOLDERS[type];
     const held: HeldRoles = new Map(targetIds.map((targetId) => [targetId, new Set()]));
     const batches: string[][] = [];
     for (let start = 0; start < targetIds.length; start += TARGETS_PER_REQUEST) batches.push(targetIds.slice(start, start + TARGETS_PER_REQUEST));
 
     for (let start = 0; start < batches.length; start += PARALLEL) {
         const pages = await Promise.all(
-            batches.slice(start, start + PARALLEL).map((batch) => queryAll(`${set}?$select=${column},roleid&$filter=${batch.map((targetId) => `${column} eq ${targetId}`).join(" or ")}`)),
+            batches.slice(start, start + PARALLEL).map((batch) => queryAll(`${set}?$select=${column},roleid&$filter=${batch.map((targetId) => `${column} eq ${targetId}`).join(" or ")}&$orderby=${key}`)),
         );
         for (const row of pages.flat()) held.get(id(row, column))?.add(id(row, "roleid"));
         onProgress?.(Math.min((start + PARALLEL) * TARGETS_PER_REQUEST, targetIds.length));

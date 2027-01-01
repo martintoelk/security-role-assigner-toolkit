@@ -35,6 +35,7 @@ export class FakeHost {
         const wanted = [...rest.matchAll(/(teamid|systemuserid) eq ([0-9a-f-]+)/g)];
         const rows = this.sets[set].filter((row) => wanted.length === 0 || wanted.some(([, column, value]) => row[column] === value)).filter((row) => !rest.includes("teamtype ne 1") || row.teamtype !== 1);
         const skip = Number(/\$skiptoken=(\d+)/.exec(rest)?.[1] ?? 0);
+        if (!rest.includes("$orderby=") && (skip / this.pageSize) % 2) rows.reverse();
         const more = skip + this.pageSize < rows.length;
         return { value: rows.slice(skip, skip + this.pageSize), ...(more && { "@odata.nextLink": `https://org.crm4.dynamics.com/api/data/v9.2/${set}?${rest.replace(/&\$skiptoken=\d+/, "")}&$skiptoken=${skip + this.pageSize}` }) };
     }
