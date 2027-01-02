@@ -9,6 +9,8 @@ export interface Column {
     header: string;
     width: string;
     value: (item: Item) => string | number;
+    /** What it is sorted by, if a tick changes the value. */
+    by?: (item: Item) => string | number;
     isOptional?: boolean;
 }
 
@@ -122,7 +124,7 @@ function counted(items: readonly Item[], one: string, search: string, nameOf: (i
     return `${names.length > FEW ? `${plural(names.length, one)}: ` : ""}${names.slice(0, 40).join(", ")}${names.length > 40 ? ", ..." : ""}`;
 }
 /** Shows where the search was found. */
-function Marked({ text, search }: { text: string; search: string }) {
+export function Marked({ text, search }: { text: string; search: string }) {
     const query = wordsIn(search).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
     if (!query.length) return <>{text}</>;
     return <>{text.split(new RegExp(`(${query.join("|")})`, "i")).map((piece, index) => (index % 2 ? <mark key={index}>{piece}</mark> : piece))}</>;
@@ -334,7 +336,7 @@ export function Mirror(props: MirrorProps) {
         const unit: Drawn[] = of === "what" && what.from ? [{ header: what.from, width: "170px", sortBy: (fact) => fact.item.from ?? "", text: (fact) => fact.item.from ?? "" }] : [];
         const own: Drawn[] =
             of === "who"
-                ? tab.columns.filter((column) => !(isNarrow && column.isOptional)).map((column) => ({ header: column.header, width: column.width, sortBy: (fact) => column.value(fact.item), text: (fact) => { const value = column.value(fact.item); return typeof value === "number" ? value.toLocaleString() : value; }, className: tab.items.length && typeof column.value(tab.items[0]) === "number" ? "num" : undefined }))
+                ? tab.columns.filter((column) => !(isNarrow && column.isOptional)).map((column) => ({ header: column.header, width: column.width, sortBy: (fact) => (column.by ?? column.value)(fact.item), text: (fact) => { const value = column.value(fact.item); return typeof value === "number" ? value.toLocaleString() : value; }, className: tab.items.length && typeof column.value(tab.items[0]) === "number" ? "num" : undefined }))
                 : tree
                   ? []
                   : [{ header: tab.label, width: "88px", className: "num", sortBy: (fact) => countIn(had, fact.item), text: (fact) => countIn(have, fact.item).toLocaleString() }];

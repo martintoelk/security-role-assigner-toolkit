@@ -159,7 +159,7 @@ th .sorter { margin: 1px 4px; max-width: calc(100% - 8px); }
 .plus [aria-checked=true] > .box { background: var(--add); }
 [aria-checked=true] > .box .y, [aria-checked=mixed] > .box .m { display: block; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
-th.num { text-align: end; }
+.answer thead th.num { text-align: end; }
 .pop { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-height: 26px; padding: 3px 6px 3px 8px; margin-left: -8px; border-radius: 6px; color: var(--ink2); }
 .pop:hover, .pop[aria-expanded=true] { background: light-dark(#00000012, #ffffff1f); color: var(--ink); }
 .turn { display: grid; place-items: center; width: 28px; height: 26px; border-radius: 6px; color: var(--ink2); }
@@ -238,7 +238,7 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 10px; padding: 
   .acts { flex-wrap: wrap; }
   .say h2 { font-size: 24px; line-height: 30px; }
   .panes, .panes[data-lead] { grid-template-columns: minmax(0, 1fr); padding-inline: 12px; }
-  .pane.lead { order: -1; }
+  .panes[data-lead] .pane.lead { order: -1; }
   .rows { max-height: 60vh; min-height: 160px; }
   .lead .rows { max-height: 260px; }
   .seg button { white-space: normal; height: auto; min-height: 28px; padding: 3px 8px; }
